@@ -758,7 +758,9 @@ export default function AdminDashboard() {
                         grid-template-columns: repeat(2, minmax(0, 1fr));
                     }
                 }
-                .postpartum-quick-btn {
+                .postpartum-quick-bar :global(.postpartum-quick-btn) {
+                    width: 100%;
+                    box-sizing: border-box;
                     min-height: 50px;
                     padding: 10px 12px;
                     border-radius: 16px;
@@ -776,7 +778,10 @@ export default function AdminDashboard() {
                     box-shadow: 0 4px 12px rgba(15, 23, 42, 0.03);
                     transition: transform 0.18s ease, border-color 0.18s ease;
                 }
-                .postpartum-quick-btn:hover {
+                .postpartum-quick-bar :global(.postpartum-quick-btn:visited) {
+                    color: #0f172a;
+                }
+                .postpartum-quick-bar :global(.postpartum-quick-btn:hover) {
                     transform: translateY(-2px);
                     border-color: #f472b6;
                 }

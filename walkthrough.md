@@ -108,3 +108,9 @@ Khi chuyển sang chế độ `postpartum` (Nuôi con nhỏ), nhiều menu, thô
 - Đưa `<Script>` vào bên trong `<body>` đúng chuẩn HTML/Next.js App Router.
 - Thêm `suppressHydrationWarning` cho `<html>` và `<body>`.
 - Chỉ đăng ký `/sw.js` ở môi trường `production`; khi chạy `development`, tự động hủy đăng ký SW cũ và xóa cache `thaiky-*` để tránh xung đột chunk dev.
+
+---
+
+## 8. Sửa lỗi CSS nút Quick Action `<Link>` trên `/admin` (07/12/2026)
+- **Nguyên nhân**: Trong `src/app/admin/page.tsx`, selector `.postpartum-quick-btn` nằm trong `<style jsx>` cục bộ nên chỉ gắn scope class lên `<button>`, không ăn vào các thẻ `<Link>` (`Nhật ký bú / ngủ`, `Sổ tiêm chủng`, `Nước & Lợi sữa`).
+- **Khắc phục**: Đổi sang `.postpartum-quick-bar :global(.postpartum-quick-btn)` (kèm `:visited`, `:hover`, `width: 100%`, `box-sizing: border-box`) để cả nút `<button>` và các nút `<Link>` hiển thị đồng đều dạng thẻ bo góc.
