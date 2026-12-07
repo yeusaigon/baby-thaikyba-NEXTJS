@@ -18,7 +18,6 @@ import {
 } from '@/lib/babyGrowth';
 import GrowthTrendChart from '@/components/growth/GrowthTrendChart';
 import GrowthEntryModal from '@/components/growth/GrowthEntryModal';
-import { DEFAULT_VACCINES } from '@/app/admin/tiem-chung/page';
 
 import { QUOTES } from '@/lib/quotes';
 import Link from 'next/link';
@@ -28,8 +27,8 @@ import {
     IoHeartOutline, IoSparklesOutline,
     IoWalletOutline,
     IoPulseOutline, IoFootstepsOutline, IoWarningOutline, IoCloseOutline, IoSettingsOutline,
-    IoTimeOutline, IoWaterOutline, IoCafeOutline, IoMoonOutline, IoScaleOutline, IoTrendingUpOutline,
-    IoChevronBackOutline, IoChevronForwardOutline, IoFlowerOutline, IoMedicalOutline, IoShieldCheckmarkOutline,
+    IoTimeOutline, IoWaterOutline, IoScaleOutline, IoTrendingUpOutline,
+    IoChevronBackOutline, IoChevronForwardOutline, IoFlowerOutline, IoShieldCheckmarkOutline,
     IoCreateOutline
 } from 'react-icons/io5';
 
@@ -73,20 +72,12 @@ export default function AdminDashboard() {
     const [latestKick, setLatestKick] = useState<any>(null);
 
     // Postpartum / Nuôi con States
-    const [babyJournalToday, setBabyJournalToday] = useState<{
-        breastMins: number;
-        bottleMl: number;
-        wetDiapers: number;
-        dirtyDiapers: number;
-        sleepHours: string;
-    }>({ breastMins: 0, bottleMl: 0, wetDiapers: 0, dirtyDiapers: 0, sleepHours: '0.0' });
     const [growthEntries, setGrowthEntries] = useState<GrowthEntry[]>([]);
     const [motherWeightLogs, setMotherWeightLogs] = useState<MotherWeightLog[]>([]);
     const [resolvedUid, setResolvedUid] = useState<string>('');
     const [showGrowthModal, setShowGrowthModal] = useState(false);
     const [growthModalSubject, setGrowthModalSubject] = useState<'baby' | 'mother'>('baby');
     const [editingGrowthEntry, setEditingGrowthEntry] = useState<GrowthEntry | null>(null);
-    const [immunizations, setImmunizations] = useState<any[]>([]);
     const [selectedMilestoneMonth, setSelectedMilestoneMonth] = useState<number | null>(null);
     const [showMilestoneDetails, setShowMilestoneDetails] = useState(false);
     const [waterGlasses, setWaterGlasses] = useState<number>(0);
@@ -296,35 +287,11 @@ export default function AdminDashboard() {
             }
         });
 
-        // 7. Lắng nghe Nhật ký bé (baby_journal)
-        const qBabyJournal = query(collection(db, "users", user.uid, "baby_journal"), orderBy("timestamp", "desc"), limit(50));
-        const unsubBabyJournal = onSnapshot(qBabyJournal, (snapshot) => {
-            const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-            const todayStr = new Date().toDateString();
-            const todayList = list.filter((e: any) => e.timestamp && new Date(e.timestamp).toDateString() === todayStr);
-
-            const breastMins = todayList.filter((e: any) => e.type === 'milk_breast').reduce((sum: number, e: any) => sum + (e.duration || 0), 0);
-            const bottleMl = todayList.filter((e: any) => e.type === 'milk_bottle').reduce((sum: number, e: any) => sum + (e.amount || 0), 0);
-            const wetDiapers = todayList.filter((e: any) => e.type === 'diaper_wet').length;
-            const dirtyDiapers = todayList.filter((e: any) => e.type === 'diaper_dirty').length;
-            const sleepMins = todayList.filter((e: any) => e.type === 'sleep').reduce((sum: number, e: any) => sum + (e.duration || 0), 0);
-            const sleepHours = (sleepMins / 60).toFixed(1);
-
-            setBabyJournalToday({ breastMins, bottleMl, wetDiapers, dirtyDiapers, sleepHours });
-        });
-
-        // 8. Lắng nghe Chỉ số tăng trưởng bé (baby_growth) - khởi tạo theo targetUid trong profile listener
+        // 7. Lắng nghe Chỉ số tăng trưởng bé (baby_growth) - khởi tạo theo targetUid trong profile listener
         const qBabyGrowthInit = query(collection(db, "users", user.uid, "baby_growth"), orderBy("timestamp", "desc"));
         unsubBabyGrowth = onSnapshot(qBabyGrowthInit, (snapshot) => {
             const list = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() } as GrowthEntry));
             setGrowthEntries(list);
-        });
-
-        // 9. Lắng nghe Sổ tiêm chủng (immunizations)
-        const qImms = query(collection(db, "users", user.uid, "immunizations"));
-        const unsubImms = onSnapshot(qImms, (snapshot) => {
-            const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-            setImmunizations(list);
         });
 
         return () => {
@@ -334,10 +301,8 @@ export default function AdminDashboard() {
             unsubFinance();
             unsubVitals();
             unsubKicks();
-            unsubBabyJournal();
             if (unsubBabyGrowth) unsubBabyGrowth();
             if (unsubWater) unsubWater();
-            unsubImms();
         };
     }, []);
 
@@ -501,52 +466,6 @@ export default function AdminDashboard() {
             setSelectedMilestoneMonth(milestoneKeys[idx + 1]);
         }
     };
-
-    const getNextUpcomingVaccine = () => {
-        if (!profile.babyInfo?.dob) return null;
-        const dob = new Date(profile.babyInfo.dob);
-        if (isNaN(dob.getTime())) return null;
-
-        const ageGroupToMonths: Record<string, number> = {
-            'Sơ sinh': 0,
-            '2 tháng': 2,
-            '3 tháng': 3,
-            '4 tháng': 4,
-            '6 tháng': 6,
-            '7 tháng': 7,
-            '9 tháng': 9,
-            '12 tháng': 12,
-            '18 tháng': 18,
-            '24 tháng': 24
-        };
-
-        const takenIds = new Set(
-            immunizations
-                .filter(im => im.status === 'completed' || im.status === 'done' || im.taken)
-                .map(im => im.id || im.vaccineId)
-        );
-
-        const now = new Date();
-        const candidateList = DEFAULT_VACCINES
-            .filter(v => ageGroupToMonths[v.ageGroup] !== undefined)
-            .filter(v => !takenIds.has(v.id))
-            .map(v => {
-                const m = ageGroupToMonths[v.ageGroup];
-                const targetDate = new Date(dob);
-                targetDate.setMonth(targetDate.getMonth() + m);
-                const diffDays = Math.ceil((targetDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-                return {
-                    ...v,
-                    targetDate,
-                    targetDateStr: `${targetDate.getDate()}/${targetDate.getMonth() + 1}/${targetDate.getFullYear()}`,
-                    diffDays
-                };
-            })
-            .sort((a, b) => a.targetDate.getTime() - b.targetDate.getTime());
-
-        return candidateList[0] || null;
-    };
-    const nextVaccine = getNextUpcomingVaccine();
 
     const handleToggleMode = async () => {
         const user = auth.currentUser;
@@ -747,43 +666,6 @@ export default function AdminDashboard() {
                     display: flex;
                     flex-direction: column;
                     gap: 24px;
-                }
-                .postpartum-quick-bar {
-                    display: grid;
-                    grid-template-columns: repeat(4, minmax(0, 1fr));
-                    gap: 10px;
-                }
-                @media (max-width: 767px) {
-                    .postpartum-quick-bar {
-                        grid-template-columns: repeat(2, minmax(0, 1fr));
-                    }
-                }
-                .postpartum-quick-bar :global(.postpartum-quick-btn) {
-                    width: 100%;
-                    box-sizing: border-box;
-                    min-height: 50px;
-                    padding: 10px 12px;
-                    border-radius: 16px;
-                    border: 1px solid #e2e8f0;
-                    background: white;
-                    color: #0f172a;
-                    font-weight: 800;
-                    font-size: 0.82rem;
-                    text-decoration: none;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    gap: 8px;
-                    cursor: pointer;
-                    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.03);
-                    transition: transform 0.18s ease, border-color 0.18s ease;
-                }
-                .postpartum-quick-bar :global(.postpartum-quick-btn:visited) {
-                    color: #0f172a;
-                }
-                .postpartum-quick-bar :global(.postpartum-quick-btn:hover) {
-                    transform: translateY(-2px);
-                    border-color: #f472b6;
                 }
                 .postpartum-columns {
                     display: grid;
@@ -1480,14 +1362,6 @@ export default function AdminDashboard() {
                                             {latestMotherWeightLog ? `${latestMotherWeightLog.weightKg} kg` : 'Ghi ngay'}
                                         </div>
                                     </button>
-                                    <div className="dock-metric-item">
-                                        <div className="dock-label">
-                                            <IoMedicalOutline size={14} /> Mũi tiêm tới
-                                        </div>
-                                        <div className="dock-value highlight-pink" style={{ fontSize: '0.85rem' }}>
-                                            {nextVaccine ? nextVaccine.name : 'Đã tiêm đủ'}
-                                        </div>
-                                    </div>
                                 </>
                             ) : (
                                 <>
@@ -1510,28 +1384,6 @@ export default function AdminDashboard() {
                 </div>
 
                 {isPostpartum ? (
-                    <>
-                    {/* THAO TÁC NHANH HẰNG NGÀY (CHẾ ĐỘ NUÔI CON NHỎ) */}
-                    <div className="postpartum-quick-bar">
-                        <button
-                            type="button"
-                            onClick={() => handleOpenGrowthModal('baby')}
-                            className="postpartum-quick-btn"
-                            style={{ background: 'linear-gradient(135deg, #fdf2f8 0%, #ffffff 100%)', borderColor: '#fbcfe8', color: '#be185d' }}
-                        >
-                            <IoScaleOutline size={18} /> Ghi cân & cao
-                        </button>
-                        <Link href="/admin/nhat-ky-be" className="postpartum-quick-btn">
-                            <IoHeartOutline size={18} color="#ec4899" /> Nhật ký bú / ngủ
-                        </Link>
-                        <Link href="/admin/tiem-chung" className="postpartum-quick-btn">
-                            <IoMedicalOutline size={18} color="#10b981" /> Sổ tiêm chủng
-                        </Link>
-                        <Link href="/admin/dinh-duong" className="postpartum-quick-btn">
-                            <IoWaterOutline size={18} color="#0284c7" /> Nước & Lợi sữa
-                        </Link>
-                    </div>
-
                     <div className="postpartum-columns">
                         <div className="db-left-col" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                             {/* 1. TĂNG TRƯỞNG CÂN NẶNG & CHIỀU CAO THEO THỜI GIAN */}
@@ -1707,111 +1559,10 @@ export default function AdminDashboard() {
                                     </div>
                                 )}
                             </div>
-
-                            {/* 2. SINH HOẠT HÔM NAY CỦA BÉ */}
-                            <div className="health-card vitals-grid" style={{
-                                border: '1px solid rgba(244, 114, 182, 0.35)',
-                                boxShadow: '0 14px 30px -15px rgba(236, 72, 153, 0.08)'
-                            }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(241, 245, 249, 0.8)', paddingBottom: '12px', marginBottom: '12px' }}>
-                                    <h3 className="health-card-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                        <span style={{ 
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center', 
-                                            width: '32px', height: '32px', borderRadius: '10px', 
-                                            background: '#fdf2f8', color: '#db2777' 
-                                        }}>
-                                            <IoHeartOutline size={20} />
-                                        </span>
-                                        Sinh hoạt hôm nay của bé
-                                    </h3>
-                                    <Link href="/admin/nhat-ky-be" style={{
-                                        fontSize: '0.78rem',
-                                        color: '#db2777',
-                                        fontWeight: 700,
-                                        textDecoration: 'none',
-                                        background: '#fce7f3',
-                                        padding: '6px 12px',
-                                        borderRadius: '12px'
-                                    }}>
-                                        + Ghi cữ
-                                    </Link>
-                                </div>
-
-                                <div className="vitals-grid-inner">
-                                    <div className="vital-box pink">
-                                        <div className="vital-label" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                            <IoHeartOutline size={14} color="#db2777" /> Bú mẹ
-                                        </div>
-                                        <div className="vital-value" style={{ color: '#db2777' }}>
-                                            {babyJournalToday.breastMins > 0 ? `${babyJournalToday.breastMins} phút` : 'Chưa ghi'}
-                                        </div>
-                                    </div>
-                                    <div className="vital-box blue">
-                                        <div className="vital-label" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                            <IoCafeOutline size={14} color="#0284c7" /> Sữa bình
-                                        </div>
-                                        <div className="vital-value" style={{ color: '#0284c7' }}>
-                                            {babyJournalToday.bottleMl > 0 ? `${babyJournalToday.bottleMl} ml` : 'Chưa ghi'}
-                                        </div>
-                                    </div>
-                                    <div className="vital-box yellow">
-                                        <div className="vital-label" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                            <IoWaterOutline size={14} color="#d97706" /> Thay tã
-                                        </div>
-                                        <div className="vital-value" style={{ color: '#d97706' }}>
-                                            {babyJournalToday.wetDiapers + babyJournalToday.dirtyDiapers > 0 
-                                                ? `${babyJournalToday.wetDiapers + babyJournalToday.dirtyDiapers} lần` 
-                                                : 'Chưa ghi'}
-                                            <span style={{ fontSize: '0.72rem', display: 'block', color: '#64748b', fontWeight: 600 }}>
-                                                {babyJournalToday.wetDiapers} ướt • {babyJournalToday.dirtyDiapers} bẩn
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <div className="vital-box purple">
-                                        <div className="vital-label" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                            <IoMoonOutline size={14} color="#7c3aed" /> Giấc ngủ
-                                        </div>
-                                        <div className="vital-value" style={{ color: '#7c3aed' }}>
-                                            {Number(babyJournalToday.sleepHours) > 0 ? `${babyJournalToday.sleepHours} giờ` : 'Chưa ghi'}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
                         </div>
 
                         <div className="db-right-col" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                            {/* 3. LỊCH TIÊM PHÒNG SẮP TỚI */}
-                            <div className="health-card" style={{
-                                border: '1px solid #d1fae5', borderRadius: '24px', padding: '20px', background: 'white'
-                            }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                                    <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <IoMedicalOutline color="#10b981" size={18} /> Mũi tiêm sắp tới
-                                    </h4>
-                                    <Link href="/admin/tiem-chung" style={{ fontSize: '0.78rem', color: '#10b981', fontWeight: 800, textDecoration: 'none' }}>
-                                        Mở sổ tiêm →
-                                    </Link>
-                                </div>
-                                {nextVaccine ? (
-                                    <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '14px', borderRadius: '16px' }}>
-                                        <div style={{ fontSize: '0.76rem', color: '#166534', fontWeight: 700 }}>
-                                            Mốc {nextVaccine.ageGroup}
-                                        </div>
-                                        <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#14532d', marginTop: '2px' }}>
-                                            {nextVaccine.name}
-                                        </div>
-                                        <div style={{ fontSize: '0.78rem', color: nextVaccine.diffDays <= 0 ? '#b91c1c' : '#15803d', fontWeight: 700, marginTop: '4px' }}>
-                                            Dự kiến: {nextVaccine.targetDateStr} ({nextVaccine.diffDays > 0 ? `Còn ${nextVaccine.diffDays} ngày` : nextVaccine.diffDays === 0 ? 'Đến ngày hôm nay!' : `Quá ${Math.abs(nextVaccine.diffDays)} ngày`})
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '16px', fontSize: '0.84rem', color: '#64748b' }}>
-                                        {profile.babyInfo?.dob ? '🎉 Bé đã hoàn thành các mũi tiêm hiện tại!' : 'Cập nhật ngày sinh bé trong Cài đặt để tự động tính lịch tiêm.'}
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* 4. CÂN NẶNG MẸ SAU SINH */}
+                            {/* 2. CÂN NẶNG MẸ SAU SINH */}
                             <div className="health-card" style={{
                                 border: '1px solid #bbf7d0', borderRadius: '24px', padding: '20px', background: 'white'
                             }}>
@@ -2009,7 +1760,6 @@ export default function AdminDashboard() {
                             </div>
                         </div>
                     </div>
-                    </>
                 ) : (
                 <div className="db-body-columns">
                 <div className="db-left-col">

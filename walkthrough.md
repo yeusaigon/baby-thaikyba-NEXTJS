@@ -114,3 +114,12 @@ Khi chuyển sang chế độ `postpartum` (Nuôi con nhỏ), nhiều menu, thô
 ## 8. Sửa lỗi CSS nút Quick Action `<Link>` trên `/admin` (07/12/2026)
 - **Nguyên nhân**: Trong `src/app/admin/page.tsx`, selector `.postpartum-quick-btn` nằm trong `<style jsx>` cục bộ nên chỉ gắn scope class lên `<button>`, không ăn vào các thẻ `<Link>` (`Nhật ký bú / ngủ`, `Sổ tiêm chủng`, `Nước & Lợi sữa`).
 - **Khắc phục**: Đổi sang `.postpartum-quick-bar :global(.postpartum-quick-btn)` (kèm `:visited`, `:hover`, `width: 100%`, `box-sizing: border-box`) để cả nút `<button>` và các nút `<Link>` hiển thị đồng đều dạng thẻ bo góc.
+
+---
+
+## 9. Tinh giản Dashboard `/admin` chế độ Nuôi con nhỏ (07/12/2026)
+- Theo yêu cầu người dùng, loại bỏ khỏi trang `/admin` (`src/app/admin/page.tsx`):
+  - Khối **Sinh hoạt hôm nay của bé** (và bỏ listener `baby_journal` thừa trên dashboard).
+  - Khối **Mũi tiêm sắp tới** & ô `Mũi tiêm tới` (và bỏ listener `immunizations` thừa trên dashboard).
+  - Thanh 3 liên kết nhanh (`Nhật ký bú / ngủ`, `Sổ tiêm chủng`, `Nước & Lợi sữa`) — các chức năng này vẫn truy cập đầy đủ qua Sidebar và trang Tất cả ứng dụng.
+- Trang `/admin` chế độ nuôi con nhỏ giờ tập trung gọn gàng vào: **Cân nặng & Chiều cao bé theo thời gian**, **Cân nặng mẹ sau sinh**, **Nước uống lợi sữa hôm nay**, và **Cột mốc phát triển**.
