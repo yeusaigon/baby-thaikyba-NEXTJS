@@ -272,10 +272,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const [showSkeleton, setShowSkeleton] = useState(false);
     const [showAssistantPanel, setShowAssistantPanel] = useState(false);
     const [assistantPanelTab, setAssistantPanelTab] = useState<'active' | 'past' | 'archived'>('active');
-    const [assistantNotice, setAssistantNotice] = useState('Trợ lý: đang kiểm tra dữ liệu thai kỳ hôm nay.');
-    const [displayedAssistantNotice, setDisplayedAssistantNotice] = useState('Trợ lý: đang kiểm tra dữ liệu thai kỳ hôm nay.');
+    const [assistantNotice, setAssistantNotice] = useState('Trợ lý: đang kiểm tra dữ liệu hôm nay.');
+    const [displayedAssistantNotice, setDisplayedAssistantNotice] = useState('Trợ lý: đang kiểm tra dữ liệu hôm nay.');
     const [assistantNoticeList, setAssistantNoticeList] = useState<AssistantNoticeItem[]>([]);
     const [assistantHistory, setAssistantHistory] = useState<AssistantNoticeHistoryItem[]>([]);
+    const [isPostpartumMode, setIsPostpartumMode] = useState(false);
     const isOnline = useSyncExternalStore(subscribeOnlineStatus, getOnlineSnapshot, getServerOnlineSnapshot);
     const isOffline = !isOnline;
     const isMobile = useSyncExternalStore(subscribeMobileStatus, getMobileSnapshot, getServerMobileSnapshot);
@@ -291,13 +292,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [router]);
 
-    const currentConfig = ROUTE_CONFIGS[pathname] || {
+    const baseConfig = ROUTE_CONFIGS[pathname] || {
         title: 'ThaiKyPro',
         background: 'rgba(255, 255, 255, 0.85)',
         textColor: '#1e293b',
         btnColor: '#64748b',
         icon: null
     };
+    const postpartumTitleOverrides: Record<string, string> = {
+        '/admin/dinh-duong': 'Dinh dưỡng & Lợi sữa',
+        '/admin/sokhambenh': 'Sổ khám mẹ & bé',
+        '/admin/suc-khoe': 'Sức khỏe sau sinh',
+    };
+    const currentConfig = isPostpartumMode && postpartumTitleOverrides[pathname]
+        ? { ...baseConfig, title: postpartumTitleOverrides[pathname] }
+        : baseConfig;
 
     useEffect(() => {
         const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -336,8 +345,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         let vitalsData: any[] = [];
         let mealsData: any[] = [];
         let kicksData: any[] = [];
+        let growthData: any[] = [];
 
         const refreshAssistantNotice = () => {
+            const isPostpartum = profileData?.appMode === 'postpartum';
+            setIsPostpartumMode(isPostpartum);
+
             const activeVisits = visitsData.filter(v => !v.deletedAt);
             const recentMeals = mealsData.filter(m => m.datetime).sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
             const recentKicks = kicksData.filter(k => k.startTime).sort((a, b) => (b.startTime || '').localeCompare(a.startTime || ''));
@@ -365,9 +378,97 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             const latestBP = vitalsData.find(v => v.type === 'bp') || null;
             const latestBS = vitalsData.find(v => v.type === 'bs') || null;
             const todayMeals = recentMeals.filter(m => (m.datetime || '').startsWith(todayStr));
-            const todayKicks = recentKicks.filter(k => (k.date || k.startTime || '').startsWith(todayStr));
 
             const pending: AssistantNoticeItem[] = [];
+
+            if (isPostpartum) {
+                if (isNutritionModule) {
+                    pending.push({
+                        id: 'postpartum-nutrition-advice',
+                        title: '💡 Dinh dưỡng sau sinh & Lợi sữa',
+                        message: 'Mẹ nuôi con bú cần 1800–2200 kcal/ngày và uống đủ 2.5–3 lít nước ấm để duy trì nguồn sữa dồi dào.',
+                        href: '/admin/dinh-duong',
+                        action: 'Đã hiểu',
+                        tone: 'info'
+                    });
+                    if (todayMeals.length === 0) {
+                        pending.push({
+                            id: 'nutrition-today-empty',
+                            title: 'Chưa có bữa ăn hôm nay',
+                            message: 'Mẹ ghi lại món ăn và lượng nước uống hôm nay để theo dõi phục hồi sau sinh tốt hơn.',
+                            href: '/admin/dinh-duong?tab=diary',
+                            action: 'Ghi bữa ăn',
+                            tone: 'care'
+                        });
+                    }
+                }
+
+                if (isVaccineModule) {
+                    pending.push({
+                        id: 'postpartum-vaccine-advice',
+                        title: '💡 Lịch tiêm chủng cho bé (0–24 tháng)',
+                        message: 'Hệ thống tự động tính lịch tiêm mở rộng & dịch vụ theo ngày sinh của bé. Mẹ nhớ đánh dấu sau mỗi mũi tiêm nhé.',
+                        href: '/admin/tiem-chung',
+                        action: 'Đã hiểu',
+                        tone: 'info'
+                    });
+                }
+
+                if (isHealthModule) {
+                    pending.push({
+                        id: 'postpartum-health-advice',
+                        title: '💡 Theo dõi sức khỏe sau sinh',
+                        message: 'Kiểm tra huyết áp và đường huyết định kỳ giúp mẹ phục hồi an toàn trong giai đoạn hậu sản.',
+                        href: '/admin/suc-khoe',
+                        action: 'Đã hiểu',
+                        tone: 'info'
+                    });
+                }
+
+                if (!profileData?.babyInfo?.dob) {
+                    pending.push({
+                        id: 'postpartum-missing-dob',
+                        title: 'Cập nhật ngày sinh của bé',
+                        message: 'Thêm ngày chào đời của bé để tự động tính tháng tuổi, mốc phát triển và lịch tiêm chủng.',
+                        href: '/admin/settings',
+                        action: 'Cập nhật hồ sơ',
+                        tone: 'warning'
+                    });
+                }
+
+                if (growthData.length === 0) {
+                    pending.push({
+                        id: 'postpartum-missing-growth',
+                        title: 'Ghi cân nặng & chiều cao bé',
+                        message: 'Hãy lưu số đo cân nặng và chiều cao theo thời gian để theo dõi biểu đồ tăng trưởng chuẩn WHO.',
+                        href: '/admin/nhat-ky-be?tab=growth',
+                        action: 'Ghi chỉ số',
+                        tone: 'care'
+                    });
+                }
+
+                if (!isHealthModule && latestBP && (Number(latestBP.systolic) >= 140 || Number(latestBP.diastolic) >= 90)) {
+                    pending.push({
+                        id: 'high-bp',
+                        title: 'Huyết áp mẹ đang cao',
+                        message: `Chỉ số gần nhất ${latestBP.systolic}/${latestBP.diastolic} mmHg. Mẹ nghỉ ngơi và theo dõi thêm nhé.`,
+                        href: '/admin/canh-bao',
+                        action: 'Xem cảnh báo',
+                        tone: 'danger'
+                    });
+                }
+
+                const uniquePostpartum = pending.filter((item, index, arr) => arr.findIndex(other => other.id === item.id) === index);
+                const selectedPostpartum = uniquePostpartum
+                    .sort((a, b) => getAssistantNoticePriority(b, pathname) - getAssistantNoticePriority(a, pathname))
+                    .slice(0, 2);
+                setAssistantNoticeList(selectedPostpartum);
+                setAssistantNotice(selectedPostpartum[0]
+                    ? `${selectedPostpartum[0].title}: ${selectedPostpartum[0].message}`
+                    : 'Trợ lý: dữ liệu mẹ & bé hôm nay ổn, chưa có việc cần nhắc ngay.'
+                );
+                return;
+            }
 
             if (isNutritionModule) {
                 const tri = weeks <= 13 ? 1 : weeks <= 27 ? 2 : 3;
@@ -755,12 +856,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             }
         );
 
+        const unsubGrowth = onSnapshot(
+            query(collection(db, "users", user.uid, "baby_growth"), orderBy("timestamp", "desc")),
+            (snap) => {
+                growthData = snap.docs.map(d => d.data());
+                refreshAssistantNotice();
+            }
+        );
+
         return () => {
             unsubProfile();
             unsubVisits();
             unsubMeals();
             unsubVitals();
             unsubKicks();
+            unsubGrowth();
         };
     }, [pathname, user]);
 
@@ -915,7 +1025,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     </button>
                     {(pathname === '/admin' || pathname === '/admin/dong-bo') ? (
                         <span style={{ fontSize: '1.05rem', fontWeight: 900, color: currentConfig.textColor, letterSpacing: '-0.3px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <span style={{ color: '#ea580c' }}>ThaiKy</span>Pro
+                            {isPostpartumMode ? (
+                                <><span style={{ color: '#db2777' }}>Nuôi</span>Con</>
+                            ) : (
+                                <><span style={{ color: '#ea580c' }}>ThaiKy</span>Pro</>
+                            )}
                         </span>
                     ) : pathname === '/admin/search' ? (
                         <span style={{ fontSize: '1.05rem', fontWeight: 900, letterSpacing: '-0.5px', display: 'flex', alignItems: 'center', gap: '0px' }}>

@@ -71,3 +71,27 @@ Mã nguồn trang Dinh dưỡng đã được phân tách từ file đơn lẻ d
 4. **Trang Nhật ký bé (`/admin/nhat-ky-be/page.tsx`)**:
    - Hỗ trợ query `?tab=growth` / `?tab=milestones`, sửa lỗi mapping giới tính và nhãn tuổi 0–24 tháng.
    - Bổ sung chọn **Ngày đo**, chức năng **Chỉnh sửa (`updateDoc`)**, biểu đồ đường `GrowthTrendChart`, và hiển thị chênh lệch + nhãn phân vị WHO cho cả cân nặng lẫn chiều cao.
+
+
+---
+
+## 6. Loại bỏ nội dung Thai kỳ không liên quan & Tái cấu trúc Giao diện Nuôi con nhỏ (07/12/2026)
+
+### Vấn đề đã xử lý:
+Khi chuyển sang chế độ `postpartum` (Nuôi con nhỏ), nhiều menu, thông báo trợ lý và tab kiến thức chỉ dành cho thai kỳ vẫn hiển thị gây rối và xa lạ (ví dụ: `Toàn cảnh mẹ bầu`, `Đồ đi sinh`, `Cử động thai`, `Thai giáo`, `Kiêng kỵ thai kỳ`, nhắc nhở `Thiếu ngày kinh cuối`, `Tam cá nguyệt 1/2/3`, `Tiêm VAT tuần 20`).
+
+### Các thay đổi đã thực hiện:
+1. **Menu điều hướng & Trang Tất cả ứng dụng (`src/components/Sidebar.tsx`, `src/app/admin/ung-dung/page.tsx`)**:
+   - Gắn cấu hình `modes: ['pregnancy']` cho các mục chỉ thuộc thai kỳ (`toancanh`, `chuanbi`, `cudongthai`, `thaigiao`, `kiengky`) và tự động ẩn khi ở chế độ `postpartum` qua helper `isMenuVisibleInMode` + `getMenuLabelForMode`.
+   - Đổi nhãn thân thiện theo ngữ cảnh nuôi con: `Dinh dưỡng & Lợi sữa`, `Sổ khám mẹ & bé`, thương hiệu `NuôiCon`.
+2. **Trợ lý & Header theo chế độ (`src/app/admin/layout.tsx`)**:
+   - Tách riêng luồng nhắc việc của Trợ lý khi `appMode === 'postpartum'`: loại bỏ toàn bộ nhắc nhở thai kỳ (`missing-lmp`, `week-*`, `missing-next-visit`, `missing-weight`, `kick-*`, `birth-*`, `education-*`), thay bằng nhắc nhở đúng nhu cầu mẹ & bé (cập nhật ngày sinh bé, ghi cân nặng & chiều cao, dinh dưỡng lợi sữa, lịch tiêm 0–24 tháng, cảnh báo huyết áp cao).
+   - Cập nhật tiêu đề header mobile theo ngữ cảnh sau sinh.
+3. **Trang Dinh dưỡng (`src/app/admin/dinh-duong/page.tsx`)**:
+   - Khi ở chế độ `postpartum`, ẩn 3 tab thai kỳ (`Tra cứu`, `Thực đơn`, `Y khoa chuẩn`), giữ lại trọng tâm **Sau sinh & Lợi sữa** và **Nhật ký**, đồng thời cập nhật tiêu đề/mô tả đúng ngữ cảnh mẹ sau sinh.
+4. **Tái cấu trúc Dashboard `/admin` chế độ Nuôi con nhỏ (`src/app/admin/page.tsx`)**:
+   - Bổ sung thanh **Thao tác nhanh 1 chạm** (`Ghi cân & cao`, `Nhật ký bú / ngủ`, `Sổ tiêm chủng`, `Nước & Lợi sữa`).
+   - Bố cục **2 cột cân đối trên desktop / 1 cột gọn gàng trên mobile (`.postpartum-columns`)**:
+     - Cột trái: **Cân nặng & Chiều cao theo thời gian** + **Sinh hoạt hôm nay của bé**.
+     - Cột phải: **Mũi tiêm sắp tới**, **Cân nặng mẹ sau sinh**, **Nước uống lợi sữa hôm nay** (cộng/trừ ly trực tiếp trên `/admin`), và thẻ **Cột mốc phát triển** gọn gàng có nút **Xem chi tiết / Thu gọn**.
+   - Cập nhật liên kết trong modal hồ sơ để không dẫn sang trang `Toàn cảnh mẹ bầu` khi đang nuôi con nhỏ.

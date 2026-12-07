@@ -88,6 +88,8 @@ export default function AdminDashboard() {
     const [editingGrowthEntry, setEditingGrowthEntry] = useState<GrowthEntry | null>(null);
     const [immunizations, setImmunizations] = useState<any[]>([]);
     const [selectedMilestoneMonth, setSelectedMilestoneMonth] = useState<number | null>(null);
+    const [showMilestoneDetails, setShowMilestoneDetails] = useState(false);
+    const [waterGlasses, setWaterGlasses] = useState<number>(0);
 
     // PWA Install States
     const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
@@ -176,7 +178,9 @@ export default function AdminDashboard() {
         if (!user) return;
 
         let unsubBabyGrowth: (() => void) | null = null;
+        let unsubWater: (() => void) | null = null;
         let currentTargetUid = user.uid;
+        const todayDateKey = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
 
         // 1. Lắng nghe Profile
         const unsubProfile = onSnapshot(doc(db, "users", user.uid, "settings", "profile"), (d) => {
@@ -232,6 +236,11 @@ export default function AdminDashboard() {
                 unsubBabyGrowth = onSnapshot(qBabyGrowth, (snapshot) => {
                     const list = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() } as GrowthEntry));
                     setGrowthEntries(list);
+                });
+
+                if (unsubWater) unsubWater();
+                unsubWater = onSnapshot(doc(db, "users", targetUid, "daily_water", todayDateKey), (snap) => {
+                    setWaterGlasses(snap.exists() ? (Number(snap.data()?.count) || 0) : 0);
                 });
             }
         });
@@ -327,6 +336,7 @@ export default function AdminDashboard() {
             unsubKicks();
             unsubBabyJournal();
             if (unsubBabyGrowth) unsubBabyGrowth();
+            if (unsubWater) unsubWater();
             unsubImms();
         };
     }, []);
@@ -463,6 +473,18 @@ export default function AdminDashboard() {
             weightKg: payload.weightKg,
             notes: payload.notes,
         });
+    };
+
+    const handleUpdateWater = async (delta: number) => {
+        const user = auth.currentUser;
+        if (!user) return;
+        const dbUid = resolvedUid || user.uid;
+        const nextCount = Math.max(0, Math.min(20, waterGlasses + delta));
+        const todayDateKey = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
+        await setDoc(doc(db, "users", dbUid, "daily_water", todayDateKey), {
+            count: nextCount,
+            updatedAt: new Date().toISOString()
+        }, { merge: true });
     };
 
     const currentMilestone = BABY_MILESTONES[activeMilestoneMonth] || getMilestoneForAge(activeMilestoneMonth);
@@ -725,6 +747,49 @@ export default function AdminDashboard() {
                     display: flex;
                     flex-direction: column;
                     gap: 24px;
+                }
+                .postpartum-quick-bar {
+                    display: grid;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: 10px;
+                }
+                @media (max-width: 767px) {
+                    .postpartum-quick-bar {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+                }
+                .postpartum-quick-btn {
+                    min-height: 50px;
+                    padding: 10px 12px;
+                    border-radius: 16px;
+                    border: 1px solid #e2e8f0;
+                    background: white;
+                    color: #0f172a;
+                    font-weight: 800;
+                    font-size: 0.82rem;
+                    text-decoration: none;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 8px;
+                    cursor: pointer;
+                    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.03);
+                    transition: transform 0.18s ease, border-color 0.18s ease;
+                }
+                .postpartum-quick-btn:hover {
+                    transform: translateY(-2px);
+                    border-color: #f472b6;
+                }
+                .postpartum-columns {
+                    display: grid;
+                    grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+                    gap: 20px;
+                    align-items: start;
+                }
+                @media (max-width: 1023px) {
+                    .postpartum-columns {
+                        grid-template-columns: 1fr;
+                    }
                 }
 
                 @media (max-width: 1023px) {
@@ -1440,9 +1505,31 @@ export default function AdminDashboard() {
                 </div>
 
                 {isPostpartum ? (
-                    <div className="db-body-columns">
-                        <div className="db-left-col">
-                            {/* 1. TĂNG TRƯỞNG CÂN NẶNG & CHIỀU CAO THEO THỜI GIAN (ƯU TIÊN CHO MẸ SAU SINH) */}
+                    <>
+                    {/* THAO TÁC NHANH HẰNG NGÀY (CHẾ ĐỘ NUÔI CON NHỎ) */}
+                    <div className="postpartum-quick-bar">
+                        <button
+                            type="button"
+                            onClick={() => handleOpenGrowthModal('baby')}
+                            className="postpartum-quick-btn"
+                            style={{ background: 'linear-gradient(135deg, #fdf2f8 0%, #ffffff 100%)', borderColor: '#fbcfe8', color: '#be185d' }}
+                        >
+                            <IoScaleOutline size={18} /> Ghi cân & cao
+                        </button>
+                        <Link href="/admin/nhat-ky-be" className="postpartum-quick-btn">
+                            <IoHeartOutline size={18} color="#ec4899" /> Nhật ký bú / ngủ
+                        </Link>
+                        <Link href="/admin/tiem-chung" className="postpartum-quick-btn">
+                            <IoMedicalOutline size={18} color="#10b981" /> Sổ tiêm chủng
+                        </Link>
+                        <Link href="/admin/dinh-duong" className="postpartum-quick-btn">
+                            <IoWaterOutline size={18} color="#0284c7" /> Nước & Lợi sữa
+                        </Link>
+                    </div>
+
+                    <div className="postpartum-columns">
+                        <div className="db-left-col" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                            {/* 1. TĂNG TRƯỞNG CÂN NẶNG & CHIỀU CAO THEO THỜI GIAN */}
                             <div className="health-card" style={{
                                 border: '1px solid rgba(219, 39, 119, 0.25)',
                                 borderRadius: '24px',
@@ -1463,7 +1550,7 @@ export default function AdminDashboard() {
                                             Cân nặng & Chiều cao theo thời gian
                                         </h3>
                                         <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '3px', fontWeight: 600 }}>
-                                            Ghi nhanh theo từng ngày đo và so sánh với chuẩn tăng trưởng WHO (0–24 tháng)
+                                            Theo dõi biểu đồ tăng trưởng của bé chuẩn WHO (0–24 tháng)
                                         </div>
                                     </div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -1486,7 +1573,7 @@ export default function AdminDashboard() {
                                                 boxShadow: '0 6px 16px rgba(219, 39, 119, 0.28)'
                                             }}
                                         >
-                                            <IoAddOutline size={18} /> Ghi cân nặng & chiều cao
+                                            <IoAddOutline size={18} /> Ghi số đo mới
                                         </button>
                                         <Link
                                             href="/admin/nhat-ky-be?tab=growth"
@@ -1503,13 +1590,13 @@ export default function AdminDashboard() {
                                                 alignItems: 'center'
                                             }}
                                         >
-                                            Bảng & Chi tiết →
+                                            Lịch sử →
                                         </Link>
                                     </div>
                                 </div>
 
                                 {/* Summary Metrics Strip */}
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '16px' }}>
                                     <div style={{ background: '#fdf2f8', border: '1px solid #fbcfe8', borderRadius: '16px', padding: '14px' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
                                             <span style={{ fontSize: '0.76rem', color: '#be185d', fontWeight: 700 }}>Cân nặng gần nhất</span>
@@ -1524,7 +1611,7 @@ export default function AdminDashboard() {
                                         </div>
                                         <div style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>
                                             {latestTimelinePoint
-                                                ? `${latestTimelinePoint.displayDate}${latestTimelinePoint.weightDeltaKg !== null ? ` • ${formatSignedWeightDelta(latestTimelinePoint.weightDeltaKg)} so với lần trước` : ''}`
+                                                ? `${latestTimelinePoint.displayDate}${latestTimelinePoint.weightDeltaKg !== null ? ` • ${formatSignedWeightDelta(latestTimelinePoint.weightDeltaKg)}` : ''}`
                                                 : 'Chưa có dữ liệu'}
                                         </div>
                                     </div>
@@ -1543,13 +1630,12 @@ export default function AdminDashboard() {
                                         </div>
                                         <div style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>
                                             {latestTimelinePoint
-                                                ? `${latestTimelinePoint.displayDate}${latestTimelinePoint.heightDeltaCm !== null ? ` • ${formatSignedCmDelta(latestTimelinePoint.heightDeltaCm)} so với lần trước` : ''}`
+                                                ? `${latestTimelinePoint.displayDate}${latestTimelinePoint.heightDeltaCm !== null ? ` • ${formatSignedCmDelta(latestTimelinePoint.heightDeltaCm)}` : ''}`
                                                 : 'Chưa có dữ liệu'}
                                         </div>
                                     </div>
                                 </div>
 
-                                {/* Interactive Time-Series Chart */}
                                 <GrowthTrendChart
                                     timeline={growthTimeline}
                                     babyGender={profile.babyInfo?.gender}
@@ -1557,7 +1643,6 @@ export default function AdminDashboard() {
                                     onQuickAdd={() => handleOpenGrowthModal('baby')}
                                 />
 
-                                {/* Recent 3 Measurements with Quick Edit */}
                                 {growthTimeline.length > 0 && (
                                     <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                         <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#475569' }}>
@@ -1620,8 +1705,8 @@ export default function AdminDashboard() {
 
                             {/* 2. SINH HOẠT HÔM NAY CỦA BÉ */}
                             <div className="health-card vitals-grid" style={{
-                                border: '1px solid rgba(244, 114, 182, 0.4)',
-                                boxShadow: '0 20px 40px -15px rgba(236, 72, 153, 0.08)'
+                                border: '1px solid rgba(244, 114, 182, 0.35)',
+                                boxShadow: '0 14px 30px -15px rgba(236, 72, 153, 0.08)'
                             }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(241, 245, 249, 0.8)', paddingBottom: '12px', marginBottom: '12px' }}>
                                     <h3 className="health-card-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1643,14 +1728,14 @@ export default function AdminDashboard() {
                                         padding: '6px 12px',
                                         borderRadius: '12px'
                                     }}>
-                                        + Ghi nhật ký
+                                        + Ghi cữ
                                     </Link>
                                 </div>
 
                                 <div className="vitals-grid-inner">
                                     <div className="vital-box pink">
                                         <div className="vital-label" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                            <IoHeartOutline size={14} color="#db2777" /> Bú mẹ trực tiếp
+                                            <IoHeartOutline size={14} color="#db2777" /> Bú mẹ
                                         </div>
                                         <div className="vital-value" style={{ color: '#db2777' }}>
                                             {babyJournalToday.breastMins > 0 ? `${babyJournalToday.breastMins} phút` : 'Chưa ghi'}
@@ -1679,7 +1764,7 @@ export default function AdminDashboard() {
                                     </div>
                                     <div className="vital-box purple">
                                         <div className="vital-label" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                            <IoMoonOutline size={14} color="#7c3aed" /> Giấc ngủ ngày
+                                            <IoMoonOutline size={14} color="#7c3aed" /> Giấc ngủ
                                         </div>
                                         <div className="vital-value" style={{ color: '#7c3aed' }}>
                                             {Number(babyJournalToday.sleepHours) > 0 ? `${babyJournalToday.sleepHours} giờ` : 'Chưa ghi'}
@@ -1687,267 +1772,239 @@ export default function AdminDashboard() {
                                     </div>
                                 </div>
                             </div>
+                        </div>
 
-                            {/* 3. CẨM NANG PHÁT TRIỂN THEO THÁNG TUỔI (BABY MILESTONES) */}
+                        <div className="db-right-col" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                            {/* 3. LỊCH TIÊM PHÒNG SẮP TỚI */}
+                            <div className="health-card" style={{
+                                border: '1px solid #d1fae5', borderRadius: '24px', padding: '20px', background: 'white'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                    <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <IoMedicalOutline color="#10b981" size={18} /> Mũi tiêm sắp tới
+                                    </h4>
+                                    <Link href="/admin/tiem-chung" style={{ fontSize: '0.78rem', color: '#10b981', fontWeight: 800, textDecoration: 'none' }}>
+                                        Mở sổ tiêm →
+                                    </Link>
+                                </div>
+                                {nextVaccine ? (
+                                    <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '14px', borderRadius: '16px' }}>
+                                        <div style={{ fontSize: '0.76rem', color: '#166534', fontWeight: 700 }}>
+                                            Mốc {nextVaccine.ageGroup}
+                                        </div>
+                                        <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#14532d', marginTop: '2px' }}>
+                                            {nextVaccine.name}
+                                        </div>
+                                        <div style={{ fontSize: '0.78rem', color: nextVaccine.diffDays <= 0 ? '#b91c1c' : '#15803d', fontWeight: 700, marginTop: '4px' }}>
+                                            Dự kiến: {nextVaccine.targetDateStr} ({nextVaccine.diffDays > 0 ? `Còn ${nextVaccine.diffDays} ngày` : nextVaccine.diffDays === 0 ? 'Đến ngày hôm nay!' : `Quá ${Math.abs(nextVaccine.diffDays)} ngày`})
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '16px', fontSize: '0.84rem', color: '#64748b' }}>
+                                        {profile.babyInfo?.dob ? '🎉 Bé đã hoàn thành các mũi tiêm hiện tại!' : 'Cập nhật ngày sinh bé trong Cài đặt để tự động tính lịch tiêm.'}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* 4. CÂN NẶNG MẸ SAU SINH */}
+                            <div className="health-card" style={{
+                                border: '1px solid #bbf7d0', borderRadius: '24px', padding: '20px', background: 'white'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                                    <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#166534', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                        <IoScaleOutline color="#059669" size={18} /> Cân nặng mẹ sau sinh
+                                    </h4>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenGrowthModal('mother')}
+                                        style={{
+                                            minHeight: '36px',
+                                            padding: '4px 12px',
+                                            borderRadius: '10px',
+                                            border: 'none',
+                                            background: '#dcfce7',
+                                            color: '#15803d',
+                                            fontSize: '0.76rem',
+                                            fontWeight: 800,
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        + Ghi cân mẹ
+                                    </button>
+                                </div>
+                                <div style={{ background: '#f0fdf4', padding: '14px', borderRadius: '16px', marginBottom: sortedMotherWeights.length > 0 ? '10px' : 0 }}>
+                                    <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#14532d' }}>
+                                        {latestMotherWeightLog ? `${latestMotherWeightLog.weightKg} kg` : 'Chưa ghi nhận'}
+                                    </div>
+                                    <div style={{ fontSize: '0.75rem', color: '#475569', fontWeight: 600, marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                        {latestMotherWeightLog && (
+                                            <span>
+                                                Ngày cân: {formatDateVi(latestMotherWeightLog.datetime.slice(0, 10))}
+                                                {prevMotherWeightLog && ` (${latestMotherWeightLog.weightKg - prevMotherWeightLog.weightKg > 0 ? '+' : ''}${(latestMotherWeightLog.weightKg - prevMotherWeightLog.weightKg).toFixed(1)} kg)`}
+                                            </span>
+                                        )}
+                                        {Number(profile.weightBefore) > 0 && (
+                                            <span>
+                                                Mốc trước bầu: {profile.weightBefore} kg
+                                                {latestMotherWeightLog ? ` (còn ${(latestMotherWeightLog.weightKg - Number(profile.weightBefore)) > 0 ? '+' : ''}${(latestMotherWeightLog.weightKg - Number(profile.weightBefore)).toFixed(1)} kg)` : ''}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                                {sortedMotherWeights.length > 0 && (
+                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                        {[...sortedMotherWeights].reverse().slice(0, 4).map((w) => (
+                                            <span key={w.id} style={{ fontSize: '0.73rem', fontWeight: 700, background: '#f8fafc', border: '1px solid #e2e8f0', padding: '4px 8px', borderRadius: '8px', color: '#334155' }}>
+                                                {formatShortDateVi(w.datetime.slice(0, 10))}: {w.weightKg}kg
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* 5. UỐNG NƯỚC & LỢI SỮA HÔM NAY */}
+                            <div className="health-card" style={{
+                                border: '1px solid #bae6fd',
+                                borderRadius: '24px',
+                                padding: '20px',
+                                background: 'linear-gradient(135deg, #f0f9ff 0%, #ffffff 100%)'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px' }}>
+                                    <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#0369a1', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                        <IoWaterOutline size={18} /> Nước uống lợi sữa hôm nay
+                                    </h4>
+                                    <Link href="/admin/dinh-duong" style={{ fontSize: '0.76rem', color: '#0284c7', fontWeight: 800, textDecoration: 'none' }}>
+                                        Thực đơn →
+                                    </Link>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                                    <div>
+                                        <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0c4a6e' }}>
+                                            {waterGlasses * 250} ml <span style={{ fontSize: '0.82rem', color: '#64748b', fontWeight: 700 }}>/ 3.000 ml ({waterGlasses}/12 ly)</span>
+                                        </div>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '6px' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleUpdateWater(-1)}
+                                            disabled={waterGlasses <= 0}
+                                            style={{
+                                                minWidth: '38px', minHeight: '38px', borderRadius: '10px',
+                                                border: '1px solid #cbd5e1', background: 'white', color: '#475569',
+                                                fontWeight: 800, cursor: waterGlasses <= 0 ? 'not-allowed' : 'pointer',
+                                                opacity: waterGlasses <= 0 ? 0.5 : 1
+                                            }}
+                                            aria-label="Giảm 1 ly nước"
+                                        >
+                                            -
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleUpdateWater(1)}
+                                            style={{
+                                                minHeight: '38px', padding: '0 12px', borderRadius: '10px',
+                                                border: 'none', background: '#0284c7', color: 'white',
+                                                fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer'
+                                            }}
+                                        >
+                                            +1 Ly (250ml)
+                                        </button>
+                                    </div>
+                                </div>
+                                <div style={{ height: '8px', background: '#e0f2fe', borderRadius: '99px', overflow: 'hidden' }}>
+                                    <div style={{
+                                        height: '100%',
+                                        width: `${Math.min(100, Math.round((waterGlasses / 12) * 100))}%`,
+                                        background: waterGlasses >= 10 ? '#10b981' : '#0284c7',
+                                        transition: 'width 0.25s ease'
+                                    }} />
+                                </div>
+                            </div>
+
+                            {/* 6. CỘT MỐC PHÁT TRIỂN (GỌN GÀNG, MỞ RỘNG KHI CẦN) */}
                             <div className="health-card" style={{
                                 border: '1px solid #e2e8f0',
                                 borderRadius: '24px',
-                                padding: '24px',
+                                padding: '20px',
                                 background: '#ffffff',
-                                boxShadow: '0 4px 20px rgba(0, 0, 0, 0.02)'
                             }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                        <span style={{
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                            width: '32px', height: '32px', borderRadius: '10px',
-                                            background: '#fef3c7', color: '#d97706'
-                                        }}>
-                                            <IoSparklesOutline size={18} />
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+                                    <div>
+                                        <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <IoSparklesOutline size={17} color="#d97706" /> Phát triển tháng {activeMilestoneMonth}
+                                        </h4>
+                                        <span style={{ fontSize: '0.73rem', color: '#64748b', fontWeight: 600 }}>
+                                            {activeMilestoneMonth === babyAge?.months ? '🌟 Mốc hiện tại của bé' : 'Đang xem tham khảo'}
                                         </span>
-                                        <div>
-                                            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#1e293b' }}>
-                                                {currentMilestone.title}
-                                            </h3>
-                                            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                                                {activeMilestoneMonth === babyAge?.months ? '🌟 Mốc tuổi hiện tại của bé' : 'Đang xem tham khảo'}
-                                            </span>
-                                        </div>
                                     </div>
-
-                                    {/* Month Navigation */}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#f1f5f9', padding: '3px 8px', borderRadius: '14px' }}>
-                                        <button 
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', background: '#f1f5f9', padding: '3px 6px', borderRadius: '12px' }}>
+                                        <button
+                                            type="button"
                                             onClick={handlePrevMilestone}
                                             disabled={activeMilestoneMonth <= 0}
-                                            style={{
-                                                background: 'none', border: 'none', cursor: activeMilestoneMonth <= 0 ? 'not-allowed' : 'pointer',
-                                                color: activeMilestoneMonth <= 0 ? '#cbd5e1' : '#1e293b', padding: '4px', display: 'flex'
-                                            }}
+                                            aria-label="Tháng trước"
+                                            style={{ background: 'none', border: 'none', cursor: activeMilestoneMonth <= 0 ? 'not-allowed' : 'pointer', color: activeMilestoneMonth <= 0 ? '#cbd5e1' : '#1e293b', padding: '4px', display: 'flex' }}
                                         >
-                                            <IoChevronBackOutline size={18} />
+                                            <IoChevronBackOutline size={16} />
                                         </button>
-                                        <span style={{ fontSize: '0.8rem', fontWeight: 800, minWidth: '70px', textAlign: 'center' }}>
+                                        <span style={{ fontSize: '0.76rem', fontWeight: 800, minWidth: '58px', textAlign: 'center' }}>
                                             Tháng {activeMilestoneMonth}
                                         </span>
-                                        <button 
+                                        <button
+                                            type="button"
                                             onClick={handleNextMilestone}
                                             disabled={activeMilestoneMonth >= 24}
-                                            style={{
-                                                background: 'none', border: 'none', cursor: activeMilestoneMonth >= 24 ? 'not-allowed' : 'pointer',
-                                                color: activeMilestoneMonth >= 24 ? '#cbd5e1' : '#1e293b', padding: '4px', display: 'flex'
-                                            }}
+                                            aria-label="Tháng sau"
+                                            style={{ background: 'none', border: 'none', cursor: activeMilestoneMonth >= 24 ? 'not-allowed' : 'pointer', color: activeMilestoneMonth >= 24 ? '#cbd5e1' : '#1e293b', padding: '4px', display: 'flex' }}
                                         >
-                                            <IoChevronForwardOutline size={18} />
+                                            <IoChevronForwardOutline size={16} />
                                         </button>
                                     </div>
                                 </div>
 
-                                <div style={{
-                                    background: 'linear-gradient(135deg, #fdf2f8 0%, #fff1f2 100%)',
-                                    border: '1px solid #fecdd3',
-                                    padding: '14px 18px',
-                                    borderRadius: '16px',
-                                    marginBottom: '16px',
-                                    fontSize: '0.88rem',
-                                    fontWeight: 600,
-                                    color: '#9f1239',
-                                    lineHeight: 1.5
-                                }}>
+                                <div style={{ background: '#fdf2f8', border: '1px solid #fbcfe8', padding: '12px 14px', borderRadius: '14px', fontSize: '0.84rem', fontWeight: 700, color: '#9f1239', lineHeight: 1.45, marginBottom: '10px' }}>
                                     ✨ {currentMilestone.headline}
                                 </div>
 
-                                {/* EASY Routine Highlight */}
                                 {currentMilestone.easyRoutine && (
-                                    <div style={{
-                                        background: '#f8fafc',
-                                        border: '1px solid #e2e8f0',
-                                        borderRadius: '16px',
-                                        padding: '16px',
-                                        marginBottom: '16px'
-                                    }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                            <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#4338ca', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                                                📅 Lịch sinh hoạt mẫu: {currentMilestone.easyRoutine.name}
-                                            </span>
-                                            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                                                Thức chơi: {currentMilestone.easyRoutine.wakeWindow}
-                                            </span>
-                                        </div>
-                                        <p style={{ margin: 0, fontSize: '0.82rem', color: '#475569', lineHeight: 1.5 }}>
-                                            {currentMilestone.easyRoutine.description}
-                                        </p>
+                                    <div style={{ fontSize: '0.78rem', color: '#4338ca', background: '#eef2ff', padding: '8px 12px', borderRadius: '12px', fontWeight: 700, marginBottom: '10px' }}>
+                                        📅 {currentMilestone.easyRoutine.name} • Thức chơi: {currentMilestone.easyRoutine.wakeWindow}
                                     </div>
                                 )}
 
-                                {/* Motor & Language Grid */}
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '16px' }}>
-                                    <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '16px', padding: '16px' }}>
-                                        <h4 style={{ margin: '0 0 10px 0', fontSize: '0.85rem', fontWeight: 800, color: '#166534', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                            🤸 Vận động (Thô & Tinh)
-                                        </h4>
-                                        <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.8rem', color: '#1e293b', lineHeight: 1.6 }}>
-                                            {currentMilestone.motorGross.slice(0, 2).map((item, idx) => (
-                                                <li key={idx}>{item}</li>
-                                            ))}
-                                            {currentMilestone.motorFine.slice(0, 1).map((item, idx) => (
-                                                <li key={idx}>{item}</li>
-                                            ))}
-                                        </ul>
-                                    </div>
-
-                                    <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '16px', padding: '16px' }}>
-                                        <h4 style={{ margin: '0 0 10px 0', fontSize: '0.85rem', fontWeight: 800, color: '#1e40af', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                            🗣️ Ngôn ngữ & Giao tiếp
-                                        </h4>
-                                        <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.8rem', color: '#1e293b', lineHeight: 1.6 }}>
-                                            {currentMilestone.socialLanguage.slice(0, 2).map((item, idx) => (
-                                                <li key={idx}>{item}</li>
-                                            ))}
-                                            {currentMilestone.sensoryCognitive.slice(0, 1).map((item, idx) => (
-                                                <li key={idx}>{item}</li>
-                                            ))}
-                                        </ul>
-                                    </div>
-                                </div>
-
-                                {/* Tips & Red Flags */}
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                                    <div style={{ background: '#fdf4ff', border: '1px solid #f5d0fe', borderRadius: '14px', padding: '12px 16px', fontSize: '0.82rem', color: '#86198f', lineHeight: 1.5 }}>
-                                        <strong>💡 Mẹo tương tác: </strong>
-                                        {currentMilestone.playTips[0]}
-                                    </div>
-                                    <div style={{ background: '#fff1f2', border: '1px solid #fecdd3', borderRadius: '14px', padding: '12px 16px', fontSize: '0.8rem', color: '#9f1239', lineHeight: 1.5 }}>
-                                        <strong>⚠️ Dấu hiệu cần theo dõi: </strong>
-                                        {currentMilestone.redFlags[0]}
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* 4. PHỤC HỒI CÂN NẶNG MẸ SAU SINH & TIÊM CHỦNG */}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-                                {/* Phục hồi cân nặng mẹ sau sinh */}
-                                <div className="health-card" style={{
-                                    border: '1px solid #bbf7d0', borderRadius: '24px', padding: '20px', background: 'white'
-                                }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                                        <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#166534', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                            <IoScaleOutline color="#059669" size={18} /> Cân nặng mẹ sau sinh
-                                        </h4>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleOpenGrowthModal('mother')}
-                                            style={{
-                                                minHeight: '36px',
-                                                padding: '4px 12px',
-                                                borderRadius: '10px',
-                                                border: 'none',
-                                                background: '#dcfce7',
-                                                color: '#15803d',
-                                                fontSize: '0.76rem',
-                                                fontWeight: 800,
-                                                cursor: 'pointer'
-                                            }}
-                                        >
-                                            + Ghi cân mẹ
-                                        </button>
-                                    </div>
-                                    <div style={{ background: '#f0fdf4', padding: '14px', borderRadius: '16px', marginBottom: '10px' }}>
-                                        <div style={{ fontSize: '0.78rem', color: '#166534' }}>Cân nặng mẹ gần nhất:</div>
-                                        <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#14532d', marginTop: '2px' }}>
-                                            {latestMotherWeightLog ? `${latestMotherWeightLog.weightKg} kg` : 'Chưa ghi nhận'}
+                                {showMilestoneDetails && (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px', fontSize: '0.79rem', color: '#334155', lineHeight: 1.5 }}>
+                                        <div style={{ background: '#f0fdf4', padding: '10px 12px', borderRadius: '12px' }}>
+                                            <strong>🤸 Vận động:</strong> {currentMilestone.motorGross[0]}
                                         </div>
-                                        <div style={{ fontSize: '0.75rem', color: '#475569', fontWeight: 600, marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                            {latestMotherWeightLog && (
-                                                <span>
-                                                    Ngày cân: {formatDateVi(latestMotherWeightLog.datetime.slice(0, 10))}
-                                                    {prevMotherWeightLog && ` (${latestMotherWeightLog.weightKg - prevMotherWeightLog.weightKg > 0 ? '+' : ''}${(latestMotherWeightLog.weightKg - prevMotherWeightLog.weightKg).toFixed(1)} kg so với lần trước)`}
-                                                </span>
-                                            )}
-                                            {Number(profile.weightBefore) > 0 && (
-                                                <span>
-                                                    Mốc trước bầu: {profile.weightBefore} kg
-                                                    {latestMotherWeightLog ? ` (còn ${(latestMotherWeightLog.weightKg - Number(profile.weightBefore)) > 0 ? '+' : ''}${(latestMotherWeightLog.weightKg - Number(profile.weightBefore)).toFixed(1)} kg)` : ''}
-                                                </span>
-                                            )}
+                                        <div style={{ background: '#eff6ff', padding: '10px 12px', borderRadius: '12px' }}>
+                                            <strong>🗣️ Giao tiếp:</strong> {currentMilestone.socialLanguage[0]}
+                                        </div>
+                                        <div style={{ background: '#fdf4ff', padding: '10px 12px', borderRadius: '12px' }}>
+                                            <strong>💡 Tương tác:</strong> {currentMilestone.playTips[0]}
                                         </div>
                                     </div>
-                                    {sortedMotherWeights.length > 0 ? (
-                                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                                            {[...sortedMotherWeights].reverse().slice(0, 4).map((w) => (
-                                                <span key={w.id} style={{ fontSize: '0.73rem', fontWeight: 700, background: '#f8fafc', border: '1px solid #e2e8f0', padding: '4px 8px', borderRadius: '8px', color: '#334155' }}>
-                                                    {formatShortDateVi(w.datetime.slice(0, 10))}: {w.weightKg}kg
-                                                </span>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b', lineHeight: 1.45 }}>
-                                            Ghi lại cân nặng định kỳ giúp mẹ theo dõi quá trình hồi phục vóc dáng an toàn khi nuôi con bú.
-                                        </p>
-                                    )}
-                                </div>
+                                )}
 
-                                {/* Tiêm chủng */}
-                                <div className="health-card" style={{
-                                    border: '1px solid #e2e8f0', borderRadius: '24px', padding: '20px', background: 'white'
-                                }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                                        <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                            <IoMedicalOutline color="#10b981" size={18} /> Lịch tiêm phòng mở rộng
-                                        </h4>
-                                        <Link href="/admin/tiem-chung" style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: 700, textDecoration: 'none' }}>
-                                            Mở sổ tiêm →
-                                        </Link>
-                                    </div>
-                                    {nextVaccine ? (
-                                        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '14px', borderRadius: '16px', marginBottom: '10px' }}>
-                                            <div style={{ fontSize: '0.78rem', color: '#166534', fontWeight: 700 }}>
-                                                Mũi tiêm tiếp theo ({nextVaccine.ageGroup}):
-                                            </div>
-                                            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#14532d', marginTop: '2px' }}>
-                                                {nextVaccine.name}
-                                            </div>
-                                            <div style={{ fontSize: '0.78rem', color: nextVaccine.diffDays <= 0 ? '#b91c1c' : '#15803d', fontWeight: 700, marginTop: '4px' }}>
-                                                Dự kiến: {nextVaccine.targetDateStr} ({nextVaccine.diffDays > 0 ? `Còn ${nextVaccine.diffDays} ngày` : nextVaccine.diffDays === 0 ? 'Đến ngày hôm nay!' : `Đã đến lịch (${Math.abs(nextVaccine.diffDays)} ngày trước)`})
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '16px', marginBottom: '10px', fontSize: '0.85rem', color: '#64748b' }}>
-                                            {profile.babyInfo?.dob ? '🎉 Bé đã hoàn thành các mũi tiêm trong mốc hiện tại!' : 'Vui lòng cập nhật ngày sinh của bé trong Cài đặt để tự động lên lịch tiêm.'}
-                                        </div>
-                                    )}
-                                    <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b', lineHeight: 1.45 }}>
-                                        Hệ thống tự động đồng bộ lịch tiêm chủng y khoa theo khuyến nghị Bộ Y tế và CDC Việt Nam.
-                                    </p>
-                                </div>
-                            </div>
-
-                            {/* 4. DINH DƯỠNG MẸ SAU SINH & LỢI SỮA */}
-                            <div className="health-card" style={{
-                                border: '1px solid #fed7aa',
-                                borderRadius: '24px',
-                                padding: '20px',
-                                background: 'linear-gradient(135deg, #fffaf5 0%, #fff7ed 100%)'
-                            }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                                    <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#c2410c', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                        <IoRestaurantOutline size={18} /> Dinh dưỡng hồi phục sau sinh & Lợi sữa
-                                    </h4>
-                                    <Link href="/admin/dinh-duong" style={{ fontSize: '0.78rem', color: '#ea580c', fontWeight: 700, textDecoration: 'none' }}>
-                                        Khám phá thực đơn →
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowMilestoneDetails((v) => !v)}
+                                        style={{
+                                            background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px',
+                                            padding: '6px 12px', fontSize: '0.76rem', fontWeight: 700, color: '#475569', cursor: 'pointer'
+                                        }}
+                                    >
+                                        {showMilestoneDetails ? 'Thu gọn ▲' : 'Xem chi tiết ▾'}
+                                    </button>
+                                    <Link href="/admin/nhat-ky-be?tab=milestones" style={{ fontSize: '0.76rem', color: '#7c3aed', fontWeight: 800, textDecoration: 'none' }}>
+                                        Cẩm nang đầy đủ →
                                     </Link>
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '0.82rem', color: '#7c2d12', lineHeight: 1.5 }}>
-                                    <div style={{ background: 'white', padding: '12px', borderRadius: '14px', border: '1px solid #ffedd5' }}>
-                                        <strong>🥛 Lượng nước mỗi ngày:</strong> Duy trì uống từ 2.5 - 3 lít nước ấm hoặc trà gạo lứt/đỗ đen để kích thích tuyến sữa dồi dào.
-                                    </div>
-                                    <div style={{ background: 'white', padding: '12px', borderRadius: '14px', border: '1px solid #ffedd5' }}>
-                                        <strong>🥗 Năng lượng phục hồi:</strong> Mẹ nuôi con bú cần khoảng 1800 - 2200 kcal/ngày, bổ sung protein, sắt và canxi đầy đủ.
-                                    </div>
                                 </div>
                             </div>
                         </div>
                     </div>
+                    </>
                 ) : (
                 <div className="db-body-columns">
                 <div className="db-left-col">
@@ -2367,7 +2424,12 @@ export default function AdminDashboard() {
                         </div>
 
                         <div style={{marginTop: '20px', display: 'flex', justifyContent: 'center', gap: '24px'}}>
-                            <Link href="/admin/toan-canh" className="pm-icon-btn" onClick={() => setShowProfileModal(false)} title="Mở Trang Toàn Cảnh">
+                            <Link
+                                href={isPostpartum ? '/admin/nhat-ky-be?tab=growth' : '/admin/toan-canh'}
+                                className="pm-icon-btn"
+                                onClick={() => setShowProfileModal(false)}
+                                title={isPostpartum ? 'Mở Nhật ký & Tăng trưởng bé' : 'Mở Trang Toàn Cảnh'}
+                            >
                                 <IoHeartOutline size={28} color="#0284c7" />
                             </Link>
                             <Link href="/admin/settings" className="pm-icon-btn" onClick={() => setShowProfileModal(false)} title="Cập nhật thông tin">

@@ -15,14 +15,29 @@ import {
     IoPulseOutline, IoFootstepsOutline, IoWarningOutline, IoPeopleOutline
 } from 'react-icons/io5';
 
+export type AppMode = 'pregnancy' | 'postpartum';
+
+export interface MenuDef {
+    id: string;
+    label: string;
+    postpartumLabel?: string;
+    icon: string;
+    color: string;
+    target: string;
+    group: 'system' | 'health' | 'tool' | 'knowledge';
+    modes?: AppMode[];
+    searchConfigs?: any[];
+}
+
 // Define MENU DEFS
-export const MENU_DEFS = [
+export const MENU_DEFS: MenuDef[] = [
     { id: 'home', label: 'Trang chủ', icon: 'home-outline', color: '#0d9488', target: '/admin', group: 'system' },
     { id: 'settings', label: 'Cài đặt', icon: 'settings-outline', color: '#64748b', target: '/admin/settings', group: 'system' },
     { id: 'dongbo', label: 'Đồng bộ gia đình', icon: 'people-outline', color: '#10b981', target: '/admin/dong-bo', group: 'system' },
     { 
         id: 'sokham', 
         label: 'Sổ khám bệnh', 
+        postpartumLabel: 'Sổ khám mẹ & bé',
         icon: 'clipboard-outline', 
         color: '#10b981', 
         target: '/admin/sokhambenh', 
@@ -31,10 +46,11 @@ export const MENU_DEFS = [
             { type: 'firestore', collectionName: 'visits', fields: ['notes', 'doctor', 'address', 'babyWeight', 'weight'], titleField: 'notes', descField: 'doctor', dateField: 'date' }
         ]
     },
-    { id: 'toancanh', label: 'Toàn cảnh mẹ bầu', icon: 'clipboard-outline', color: '#ec4899', target: '/admin/toan-canh', group: 'health' },
+    { id: 'toancanh', label: 'Toàn cảnh mẹ bầu', icon: 'clipboard-outline', color: '#ec4899', target: '/admin/toan-canh', group: 'health', modes: ['pregnancy'] },
     { 
         id: 'dinhduong', 
         label: 'Dinh dưỡng', 
+        postpartumLabel: 'Dinh dưỡng & Lợi sữa',
         icon: 'restaurant-outline', 
         color: '#f97316', 
         target: '/admin/dinh-duong', 
@@ -74,6 +90,7 @@ export const MENU_DEFS = [
         color: '#f59e0b', 
         target: '/admin/chuan-bi-di-sinh', 
         group: 'tool',
+        modes: ['pregnancy'],
         searchConfigs: [
             { type: 'firestore', collectionName: 'checklist_hospital', fields: ['name'], titleField: 'name' }
         ]
@@ -118,11 +135,12 @@ export const MENU_DEFS = [
         color: '#db2777', 
         target: '/admin/cu-dong-thai', 
         group: 'tool',
+        modes: ['pregnancy'],
         searchConfigs: [
             { type: 'firestore', collectionName: 'baby_kicks', fields: ['notes'], titleField: 'notes', descField: 'notes', dateField: 'startTime' }
         ]
     },
-    { id: 'thaigiao', label: 'Thai giáo', icon: 'musical-notes-outline', color: '#db2777', target: '/admin/thai-giao', group: 'knowledge' },
+    { id: 'thaigiao', label: 'Thai giáo', icon: 'musical-notes-outline', color: '#db2777', target: '/admin/thai-giao', group: 'knowledge', modes: ['pregnancy'] },
     { 
         id: 'kiengky', 
         label: 'Kiêng kỵ', 
@@ -130,12 +148,23 @@ export const MENU_DEFS = [
         color: '#ef4444', 
         target: '/admin/kieng-ky', 
         group: 'knowledge',
+        modes: ['pregnancy'],
         searchConfigs: [
             { type: 'static', staticKey: 'PRECAUTIONS_DATA', fields: ['title', 'description', 'folkBelief', 'scienceExplain'], titleField: 'title', descField: 'description' }
         ]
     },
     { id: 'canhbao', label: 'Cảnh báo đỏ', icon: 'warning-outline', color: '#ef4444', target: '/admin/canh-bao', group: 'knowledge' }
 ];
+
+export const isMenuVisibleInMode = (item: MenuDef, mode: AppMode = 'pregnancy'): boolean => {
+    if (!item.modes || item.modes.length === 0) return true;
+    return item.modes.includes(mode);
+};
+
+export const getMenuLabelForMode = (item: MenuDef, mode: AppMode = 'pregnancy'): string => {
+    if (mode === 'postpartum' && item.postpartumLabel) return item.postpartumLabel;
+    return item.label;
+};
 
 export const DEFAULT_MENU_IDS = ['home', 'toancanh', 'album', 'sokham', 'chuanbi', 'settings', 'tiemchung', 'nhatkybe', 'taichinh', 'suckhoe', 'cudongthai', 'canhbao', 'dongbo'];
 
@@ -200,15 +229,19 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
         };
     }, []);
 
+    const appMode: AppMode = profile.appMode === 'postpartum' ? 'postpartum' : 'pregnancy';
     const menuConfig = profile.menuConfig || DEFAULT_MENU_IDS;
 
-    // Filter menu items (exclude settings as it is static at the end, and keep home at the top if enabled)
+    // Filter menu items by mode + user menuConfig (exclude settings as it is static at the end, and keep home at the top if enabled)
     const homeEnabled = menuConfig.includes('home');
     const homeItem = MENU_DEFS.find(item => item.id === 'home');
 
     const sortedDynamicItems = MENU_DEFS.filter(item => 
-        menuConfig.includes(item.id) && item.id !== 'settings' && item.id !== 'home'
-    ).sort((a, b) => a.label.localeCompare(b.label, 'vi'));
+        menuConfig.includes(item.id) &&
+        item.id !== 'settings' &&
+        item.id !== 'home' &&
+        isMenuVisibleInMode(item, appMode)
+    ).sort((a, b) => getMenuLabelForMode(a, appMode).localeCompare(getMenuLabelForMode(b, appMode), 'vi'));
 
     const dynamicItems = homeEnabled && homeItem ? [homeItem, ...sortedDynamicItems] : sortedDynamicItems;
 
@@ -320,7 +353,11 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
                             alt="Logo"
                         />
                         <div style={{ fontWeight: 900, fontSize: '1.35rem', color: '#0d9488' }}>
-                            ThaiKy<span style={{ color: '#f97316' }}>Pro</span>
+                            {appMode === 'postpartum' ? (
+                                <>Nuôi<span style={{ color: '#ec4899' }}>Con</span></>
+                            ) : (
+                                <>ThaiKy<span style={{ color: '#f97316' }}>Pro</span></>
+                            )}
                         </div>
                     </Link>
                 </div>
@@ -355,7 +392,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
                                 }}
                             >
                                 {getMenuIcon(item.icon, isActive ? item.color : '#64748b')}
-                                {item.label}
+                                {getMenuLabelForMode(item, appMode)}
                             </Link>
                         );
                     })}

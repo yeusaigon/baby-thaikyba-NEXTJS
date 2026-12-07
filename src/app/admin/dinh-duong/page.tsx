@@ -401,7 +401,7 @@ export default function NutritionPage() {
     // Diary state
     const [meals, setMeals] = useState<any[]>([]);
     const [diaryPage, setDiaryPage] = useState(1);
-    const [selectedTrimester, setSelectedTrimester] = useState<1 | 2 | 3>(1);
+    const [selectedTrimester, setSelectedTrimester] = useState<1 | 2 | 3 | null>(null);
     const [showModal, setShowModal] = useState(false);
     const [showMiniChart, setShowMiniChart] = useState(false);
     const [showTrimesterAdvice, setShowTrimesterAdvice] = useState(false);
@@ -453,11 +453,12 @@ export default function NutritionPage() {
     };
 
     useEffect(() => {
+        let tabFrame: number | null = null;
         if (typeof window !== 'undefined') {
             const params = new URLSearchParams(window.location.search);
             const tabParam = params.get('tab');
-            if (tabParam === 'lookup' || tabParam === 'guide' || tabParam === 'medical' || tabParam === 'diary') {
-                setActiveTab(tabParam);
+            if (tabParam === 'lookup' || tabParam === 'guide' || tabParam === 'medical' || tabParam === 'diary' || tabParam === 'postpartum') {
+                tabFrame = requestAnimationFrame(() => setActiveTab(tabParam));
             }
         }
 
@@ -476,7 +477,7 @@ export default function NutritionPage() {
                         const data = d.data();
                         setProfile(data);
                         if (data.appMode === 'postpartum') {
-                            setActiveTab(prev => prev === 'lookup' ? 'postpartum' : prev);
+                            setActiveTab(prev => (prev === 'lookup' || prev === 'guide' || prev === 'medical') ? 'postpartum' : prev);
                         }
                         
                         // Load height / weight settings into preHeight/preWeight if available
@@ -530,6 +531,7 @@ export default function NutritionPage() {
         });
 
         return () => {
+            if (tabFrame !== null) cancelAnimationFrame(tabFrame);
             unsubscribe();
             if (unsubDb) unsubDb();
             if (unsubProfile) unsubProfile();
@@ -565,11 +567,7 @@ export default function NutritionPage() {
         return 3;
     }, [profile?.lmp]);
 
-    useEffect(() => {
-        if (calculatedTrimester) {
-            setSelectedTrimester(calculatedTrimester as any);
-        }
-    }, [calculatedTrimester]);
+    const activeTrimester = (selectedTrimester ?? calculatedTrimester) as 1 | 2 | 3;
 
     const parseMealFoods = (content: string) => {
         if (!content) return [];
@@ -801,7 +799,7 @@ export default function NutritionPage() {
         }
     };
 
-    const currentTrimesterAdvice = trimesterAdviceData[selectedTrimester];
+    const currentTrimesterAdvice = trimesterAdviceData[activeTrimester];
 
     const todayStr = getLocalDatetimeString().split('T')[0];
     const yesterdayStr = (() => { let d = new Date(); d.setDate(d.getDate() - 1); return getLocalDatetimeString(d).split('T')[0]; })();
@@ -832,6 +830,7 @@ export default function NutritionPage() {
         adviceColor = "#ef4444";
     }
 
+    const isPostpartumMode = profile?.appMode === 'postpartum';
     const currentMenu = WEEKLY_MENU.find(m => m.day === selectedDay) || WEEKLY_MENU[0];
 
     return (
@@ -840,14 +839,18 @@ export default function NutritionPage() {
                 <div className="dinhduong-hero-card">
                     <div style={{ position: 'relative', zIndex: 2, marginRight: '40px' }}>
                         <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 900, letterSpacing: '-0.5px' }}>
-                            Dinh Dưỡng An Toàn
+                            {isPostpartumMode ? 'Dinh Dưỡng Sau Sinh & Lợi Sữa' : 'Dinh Dưỡng An Toàn'}
                             {profile?.syncRole === 'partner' && (
                                 <span style={{ fontSize: '0.75rem', background: '#22c55e', color: 'white', padding: '4px 8px', borderRadius: '12px', marginLeft: '10px', verticalAlign: 'middle' }}>
                                     Đang đồng bộ 👨‍👩‍👦
                                 </span>
                             )}
                         </h2>
-                        <p style={{ opacity: 0.95, fontSize: '0.88rem', marginTop: '6px', fontWeight: 500, lineHeight: 1.45 }}>Tra cứu nhanh thực phẩm: Nên dùng, hạn chế hay cần tránh tuyệt đối trong thai kỳ.</p>
+                        <p style={{ opacity: 0.95, fontSize: '0.88rem', marginTop: '6px', fontWeight: 500, lineHeight: 1.45 }}>
+                            {isPostpartumMode
+                                ? 'Theo dõi uống nước 2.5–3 lít/ngày, thực phẩm lợi sữa và nhật ký ăn uống hồi phục cho mẹ.'
+                                : 'Tra cứu nhanh thực phẩm: Nên dùng, hạn chế hay cần tránh tuyệt đối trong thai kỳ.'}
+                        </p>
                     </div>
                     <div style={{ 
                         position: 'absolute', 
@@ -864,24 +867,28 @@ export default function NutritionPage() {
                 </div>
 
                 <div className="segmented-control" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                    <button onClick={() => setActiveTab('lookup')} className={`segment-btn ${activeTab === 'lookup' ? 'active' : ''}`}>
-                        Tra cứu
-                    </button>
-                    <button onClick={() => setActiveTab('guide')} className={`segment-btn ${activeTab === 'guide' ? 'active' : ''}`}>
-                        Thực đơn
-                    </button>
-                    <button onClick={() => setActiveTab('medical')} className={`segment-btn ${activeTab === 'medical' ? 'active' : ''}`}>
-                        Y khoa chuẩn
-                    </button>
-                    <button onClick={() => setActiveTab('diary')} className={`segment-btn ${activeTab === 'diary' ? 'active' : ''}`}>
-                        Nhật ký
-                    </button>
+                    {!isPostpartumMode && (
+                        <>
+                            <button onClick={() => setActiveTab('lookup')} className={`segment-btn ${activeTab === 'lookup' ? 'active' : ''}`}>
+                                Tra cứu
+                            </button>
+                            <button onClick={() => setActiveTab('guide')} className={`segment-btn ${activeTab === 'guide' ? 'active' : ''}`}>
+                                Thực đơn
+                            </button>
+                            <button onClick={() => setActiveTab('medical')} className={`segment-btn ${activeTab === 'medical' ? 'active' : ''}`}>
+                                Y khoa chuẩn
+                            </button>
+                        </>
+                    )}
                     <button 
                         onClick={() => setActiveTab('postpartum')} 
                         className={`segment-btn ${activeTab === 'postpartum' ? 'active' : ''}`}
                         style={{ color: activeTab === 'postpartum' ? '#059669' : undefined, fontWeight: 700 }}
                     >
                         🍼 Sau sinh & Lợi sữa
+                    </button>
+                    <button onClick={() => setActiveTab('diary')} className={`segment-btn ${activeTab === 'diary' ? 'active' : ''}`}>
+                        Nhật ký
                     </button>
                 </div>
 
@@ -1011,7 +1018,7 @@ export default function NutritionPage() {
                                             <TrimesterAdviceCard
                                                 profile={profile}
                                                 calculatedTrimester={calculatedTrimester}
-                                                selectedTrimester={selectedTrimester}
+                                                selectedTrimester={activeTrimester}
                                                 setSelectedTrimester={setSelectedTrimester}
                                             />
                                         </div>
