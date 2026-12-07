@@ -95,3 +95,16 @@ Khi chuyển sang chế độ `postpartum` (Nuôi con nhỏ), nhiều menu, thô
      - Cột trái: **Cân nặng & Chiều cao theo thời gian** + **Sinh hoạt hôm nay của bé**.
      - Cột phải: **Mũi tiêm sắp tới**, **Cân nặng mẹ sau sinh**, **Nước uống lợi sữa hôm nay** (cộng/trừ ly trực tiếp trên `/admin`), và thẻ **Cột mốc phát triển** gọn gàng có nút **Xem chi tiết / Thu gọn**.
    - Cập nhật liên kết trong modal hồ sơ để không dẫn sang trang `Toàn cảnh mẹ bầu` khi đang nuôi con nhỏ.
+
+---
+
+## 7. Khắc phục cảnh báo Hydration & Service Worker trên Dev Server (07/12/2026)
+
+### Nguyên nhân:
+- Trong `src/app/layout.tsx`, thẻ `<Script id="register-service-worker">` bị đặt **bên ngoài `<body>`** (trực tiếp trong `<html>`) và `<html>` / `<body>` chưa có `suppressHydrationWarning`, dẫn đến cảnh báo `emitPendingHydrationWarnings` khi trình duyệt/tiện ích mở rộng (extension) can thiệp DOM trước lúc React hydrate.
+- `public/sw.js` cache các chunk `/_next/static/` ngay cả khi chạy `next dev` ở localhost.
+
+### Khắc phục (`src/app/layout.tsx`):
+- Đưa `<Script>` vào bên trong `<body>` đúng chuẩn HTML/Next.js App Router.
+- Thêm `suppressHydrationWarning` cho `<html>` và `<body>`.
+- Chỉ đăng ký `/sw.js` ở môi trường `production`; khi chạy `development`, tự động hủy đăng ký SW cũ và xóa cache `thaiky-*` để tránh xung đột chunk dev.
