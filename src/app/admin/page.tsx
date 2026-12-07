@@ -1,9 +1,23 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { auth, db } from '@/lib/firebase';
-import { collection, doc, onSnapshot, query, orderBy, limit, setDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, orderBy, limit, setDoc, addDoc, updateDoc } from 'firebase/firestore';
 import { getDataForWeek, PregnancyWeekData } from '@/lib/data';
-import { computeBabyAgeDetails, getMilestoneForAge, BABY_MILESTONES, BabyMilestone } from '@/lib/babyMilestones';
+import { computeBabyAgeDetails, getMilestoneForAge, BABY_MILESTONES } from '@/lib/babyMilestones';
+import {
+    GrowthEntry,
+    MotherWeightLog,
+    analyzePercentile,
+    buildGrowthTimeline,
+    formatDateVi,
+    formatShortDateVi,
+    formatSignedCmDelta,
+    formatSignedWeightDelta,
+    getWhoReference,
+    normalizeBabyGender,
+} from '@/lib/babyGrowth';
+import GrowthTrendChart from '@/components/growth/GrowthTrendChart';
+import GrowthEntryModal from '@/components/growth/GrowthEntryModal';
 import { DEFAULT_VACCINES } from '@/app/admin/tiem-chung/page';
 
 import { QUOTES } from '@/lib/quotes';
@@ -15,7 +29,8 @@ import {
     IoWalletOutline,
     IoPulseOutline, IoFootstepsOutline, IoWarningOutline, IoCloseOutline, IoSettingsOutline,
     IoTimeOutline, IoWaterOutline, IoCafeOutline, IoMoonOutline, IoScaleOutline, IoTrendingUpOutline,
-    IoChevronBackOutline, IoChevronForwardOutline, IoFlowerOutline, IoMedicalOutline, IoShieldCheckmarkOutline
+    IoChevronBackOutline, IoChevronForwardOutline, IoFlowerOutline, IoMedicalOutline, IoShieldCheckmarkOutline,
+    IoCreateOutline
 } from 'react-icons/io5';
 
 const getTimeMillis = (value: any) => {
@@ -65,9 +80,14 @@ export default function AdminDashboard() {
         dirtyDiapers: number;
         sleepHours: string;
     }>({ breastMins: 0, bottleMl: 0, wetDiapers: 0, dirtyDiapers: 0, sleepHours: '0.0' });
-    const [latestGrowth, setLatestGrowth] = useState<any>(null);
+    const [growthEntries, setGrowthEntries] = useState<GrowthEntry[]>([]);
+    const [motherWeightLogs, setMotherWeightLogs] = useState<MotherWeightLog[]>([]);
+    const [resolvedUid, setResolvedUid] = useState<string>('');
+    const [showGrowthModal, setShowGrowthModal] = useState(false);
+    const [growthModalSubject, setGrowthModalSubject] = useState<'baby' | 'mother'>('baby');
+    const [editingGrowthEntry, setEditingGrowthEntry] = useState<GrowthEntry | null>(null);
     const [immunizations, setImmunizations] = useState<any[]>([]);
-    const [activeMilestoneMonth, setActiveMilestoneMonth] = useState<number>(0);
+    const [selectedMilestoneMonth, setSelectedMilestoneMonth] = useState<number | null>(null);
 
     // PWA Install States
     const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
@@ -77,34 +97,34 @@ export default function AdminDashboard() {
     const [showProfileModal, setShowProfileModal] = useState(false);
 
     useEffect(() => {
-        // Detect iOS
         const isIOSDevice = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream;
-        setIsIOS(isIOSDevice);
-
-        // Detect Standalone (already installed/running as PWA)
         const isStandalone = window.matchMedia('(display-mode: standalone)').matches 
             || (window.navigator as any).standalone 
             || document.referrer.includes('android-app://');
-        setIsAppInstalled(isStandalone);
+        const dismissed = localStorage.getItem('pwa_prompt_dismissed') === 'true';
+
+        const frame = requestAnimationFrame(() => {
+            setIsIOS(isIOSDevice);
+            setIsAppInstalled(isStandalone);
+            if (isIOSDevice && !isStandalone && !dismissed) {
+                setShowInstallPrompt(true);
+            }
+        });
 
         const handleBeforeInstall = (e: Event) => {
             e.preventDefault();
             setDeferredPrompt(e);
             
-            const dismissed = localStorage.getItem('pwa_prompt_dismissed') === 'true';
-            if (!isStandalone && !dismissed) {
+            const currentDismissed = localStorage.getItem('pwa_prompt_dismissed') === 'true';
+            if (!isStandalone && !currentDismissed) {
                 setShowInstallPrompt(true);
             }
         };
 
         window.addEventListener('beforeinstallprompt', handleBeforeInstall);
 
-        const dismissed = localStorage.getItem('pwa_prompt_dismissed') === 'true';
-        if (isIOSDevice && !isStandalone && !dismissed) {
-            setShowInstallPrompt(true);
-        }
-
         return () => {
+            cancelAnimationFrame(frame);
             window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
         };
     }, []);
@@ -155,11 +175,18 @@ export default function AdminDashboard() {
         const user = auth.currentUser;
         if (!user) return;
 
+        let unsubBabyGrowth: (() => void) | null = null;
+        let currentTargetUid = user.uid;
+
         // 1. Lắng nghe Profile
         const unsubProfile = onSnapshot(doc(db, "users", user.uid, "settings", "profile"), (d) => {
+            let targetUid = user.uid;
             if (d.exists()) {
                 const data = d.data();
                 setProfile(data);
+                if (data.syncRole === 'partner' && data.partnerUid) {
+                    targetUid = data.partnerUid;
+                }
 
                 // Tính toán tuần thai & dự sinh
                 if (data.lmp) {
@@ -196,6 +223,17 @@ export default function AdminDashboard() {
                 setDaysLeft(null);
                 setPregnancyInfo(getDataForWeek(0));
             }
+
+            setResolvedUid(targetUid);
+            if (!unsubBabyGrowth || currentTargetUid !== targetUid) {
+                currentTargetUid = targetUid;
+                if (unsubBabyGrowth) unsubBabyGrowth();
+                const qBabyGrowth = query(collection(db, "users", targetUid, "baby_growth"), orderBy("timestamp", "desc"));
+                unsubBabyGrowth = onSnapshot(qBabyGrowth, (snapshot) => {
+                    const list = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() } as GrowthEntry));
+                    setGrowthEntries(list);
+                });
+            }
         });
 
         // 2. Lắng nghe Lịch khám (visits)
@@ -219,14 +257,24 @@ export default function AdminDashboard() {
             setFinanceTxs(list);
         });
 
-        // 5. Lắng nghe Vitals gần nhất (Huyết áp & Đường huyết)
+        // 5. Lắng nghe Vitals gần nhất (Huyết áp, Đường huyết & Cân nặng mẹ sau sinh)
         const qVitals = query(collection(db, "users", user.uid, "health_vitals"), orderBy("datetime", "desc"));
         const unsubVitals = onSnapshot(qVitals, (snapshot) => {
-            const list = snapshot.docs.map(doc => doc.data());
-            const bp = list.find(v => v.type === 'bp');
-            const bs = list.find(v => v.type === 'bs');
+            const list = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+            const bp = list.find((v: any) => v.type === 'bp');
+            const bs = list.find((v: any) => v.type === 'bs');
+            const weights = list
+                .filter((v: any) => v.type === 'weight' && Number(v.weightKg) > 0)
+                .map((v: any) => ({
+                    id: v.id,
+                    type: 'weight' as const,
+                    datetime: v.datetime || '',
+                    weightKg: Number(v.weightKg),
+                    notes: v.notes || '',
+                }));
             setLatestBP(bp || null);
             setLatestBS(bs || null);
+            setMotherWeightLogs(weights);
         });
 
         // 6. Lắng nghe Lịch sử đếm cử động thai gần nhất
@@ -256,14 +304,11 @@ export default function AdminDashboard() {
             setBabyJournalToday({ breastMins, bottleMl, wetDiapers, dirtyDiapers, sleepHours });
         });
 
-        // 8. Lắng nghe Chỉ số tăng trưởng bé (baby_growth)
-        const qBabyGrowth = query(collection(db, "users", user.uid, "baby_growth"), orderBy("timestamp", "desc"), limit(1));
-        const unsubBabyGrowth = onSnapshot(qBabyGrowth, (snapshot) => {
-            if (!snapshot.empty) {
-                setLatestGrowth(snapshot.docs[0].data());
-            } else {
-                setLatestGrowth(null);
-            }
+        // 8. Lắng nghe Chỉ số tăng trưởng bé (baby_growth) - khởi tạo theo targetUid trong profile listener
+        const qBabyGrowthInit = query(collection(db, "users", user.uid, "baby_growth"), orderBy("timestamp", "desc"));
+        unsubBabyGrowth = onSnapshot(qBabyGrowthInit, (snapshot) => {
+            const list = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() } as GrowthEntry));
+            setGrowthEntries(list);
         });
 
         // 9. Lắng nghe Sổ tiêm chủng (immunizations)
@@ -281,7 +326,7 @@ export default function AdminDashboard() {
             unsubVitals();
             unsubKicks();
             unsubBabyJournal();
-            unsubBabyGrowth();
+            if (unsubBabyGrowth) unsubBabyGrowth();
             unsubImms();
         };
     }, []);
@@ -372,25 +417,66 @@ export default function AdminDashboard() {
     // Postpartum mode variables & helpers
     const isPostpartum = profile.appMode === 'postpartum';
     const babyAge = profile.babyInfo?.dob ? computeBabyAgeDetails(profile.babyInfo.dob) : null;
+    const activeMilestoneMonth = selectedMilestoneMonth ?? Math.min(24, Math.max(0, babyAge?.months ?? 0));
 
-    useEffect(() => {
-        if (babyAge && babyAge.months !== undefined) {
-            setActiveMilestoneMonth(babyAge.months);
+    const growthTimeline = buildGrowthTimeline(growthEntries, profile.babyInfo);
+    const latestTimelinePoint = growthTimeline.length > 0 ? growthTimeline[growthTimeline.length - 1] : null;
+    const latestRecordedGrowth = growthTimeline.filter(pt => !pt.isBirthBaseline).slice(-1)[0] || null;
+    const babyGenderNorm = normalizeBabyGender(profile.babyInfo?.gender);
+    const latestWeightWho = latestTimelinePoint && latestTimelinePoint.weight > 0
+        ? analyzePercentile(latestTimelinePoint.weight, getWhoReference(babyGenderNorm, latestTimelinePoint.ageMonths, 'weight'), 'weight')
+        : null;
+    const latestHeightWho = latestTimelinePoint && latestTimelinePoint.height > 0
+        ? analyzePercentile(latestTimelinePoint.height, getWhoReference(babyGenderNorm, latestTimelinePoint.ageMonths, 'height'), 'height')
+        : null;
+
+    const sortedMotherWeights = [...motherWeightLogs].sort((a, b) => a.datetime.localeCompare(b.datetime));
+    const latestMotherWeightLog = sortedMotherWeights.length > 0 ? sortedMotherWeights[sortedMotherWeights.length - 1] : null;
+    const prevMotherWeightLog = sortedMotherWeights.length > 1 ? sortedMotherWeights[sortedMotherWeights.length - 2] : null;
+
+    const handleOpenGrowthModal = (subject: 'baby' | 'mother' = 'baby', entry: GrowthEntry | null = null) => {
+        setGrowthModalSubject(subject);
+        setEditingGrowthEntry(entry);
+        setShowGrowthModal(true);
+    };
+
+    const handleSaveBabyGrowth = async (payload: Omit<GrowthEntry, 'id'>, editId?: string) => {
+        const user = auth.currentUser;
+        if (!user) return;
+        const dbUid = resolvedUid || user.uid;
+        if (editId) {
+            await updateDoc(doc(db, "users", dbUid, "baby_growth", editId), payload as Record<string, any>);
+        } else {
+            await addDoc(collection(db, "users", dbUid, "baby_growth"), payload);
         }
-    }, [profile.babyInfo?.dob]);
+    };
+
+    const handleSaveMotherWeight = async (payload: { weightKg: number; dateStr: string; notes: string }) => {
+        const user = auth.currentUser;
+        if (!user) return;
+        const dbUid = resolvedUid || user.uid;
+        const id = 'vital_w_' + Date.now();
+        await setDoc(doc(db, "users", dbUid, "health_vitals", id), {
+            id,
+            type: 'weight',
+            datetime: `${payload.dateStr}T08:00`,
+            weightKg: payload.weightKg,
+            notes: payload.notes,
+        });
+    };
 
     const currentMilestone = BABY_MILESTONES[activeMilestoneMonth] || getMilestoneForAge(activeMilestoneMonth);
     const milestoneKeys = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24];
 
     const handlePrevMilestone = () => {
         const idx = milestoneKeys.indexOf(activeMilestoneMonth);
-        if (idx > 0) setActiveMilestoneMonth(milestoneKeys[idx - 1]);
+        if (idx > 0) setSelectedMilestoneMonth(milestoneKeys[idx - 1]);
     };
 
     const handleNextMilestone = () => {
         const idx = milestoneKeys.indexOf(activeMilestoneMonth);
         if (idx >= 0 && idx < milestoneKeys.length - 1) {
-            setActiveMilestoneMonth(milestoneKeys[idx + 1]);
+            setSelectedMilestoneMonth(milestoneKeys[idx + 1]);
         }
     };
 
@@ -1278,22 +1364,52 @@ export default function AdminDashboard() {
                         <div className="dock-metrics">
                             {isPostpartum ? (
                                 <>
-                                    <div className="dock-metric-item">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenGrowthModal('baby')}
+                                        className="dock-metric-item"
+                                        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
+                                        title="Nhấn để ghi cân nặng bé"
+                                    >
                                         <div className="dock-label">
-                                            <IoScaleOutline size={14} /> Cân nặng bé
+                                            <IoScaleOutline size={14} /> Cân nặng bé +
                                         </div>
                                         <div className="dock-value highlight-purple">
-                                            {latestGrowth ? `${latestGrowth.weight} kg` : (profile.babyInfo?.birthWeight ? `${profile.babyInfo.birthWeight}g (sinh)` : '--')}
+                                            {latestTimelinePoint && latestTimelinePoint.weight > 0
+                                                ? `${latestTimelinePoint.weight} kg`
+                                                : '--'}
                                         </div>
-                                    </div>
-                                    <div className="dock-metric-item">
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenGrowthModal('baby')}
+                                        className="dock-metric-item"
+                                        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
+                                        title="Nhấn để ghi chiều cao bé"
+                                    >
                                         <div className="dock-label">
-                                            <IoTrendingUpOutline size={14} /> Chiều dài bé
+                                            <IoTrendingUpOutline size={14} /> Chiều dài bé +
                                         </div>
                                         <div className="dock-value highlight-blue" style={{ color: '#0284c7' }}>
-                                            {latestGrowth ? `${latestGrowth.height} cm` : (profile.babyInfo?.birthHeight ? `${profile.babyInfo.birthHeight} cm (sinh)` : '--')}
+                                            {latestTimelinePoint && latestTimelinePoint.height > 0
+                                                ? `${latestTimelinePoint.height} cm`
+                                                : '--'}
                                         </div>
-                                    </div>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenGrowthModal('mother')}
+                                        className="dock-metric-item"
+                                        style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
+                                        title="Nhấn để ghi cân nặng mẹ sau sinh"
+                                    >
+                                        <div className="dock-label">
+                                            <IoPerson size={13} /> Cân nặng mẹ +
+                                        </div>
+                                        <div className="dock-value" style={{ color: '#059669' }}>
+                                            {latestMotherWeightLog ? `${latestMotherWeightLog.weightKg} kg` : 'Ghi ngay'}
+                                        </div>
+                                    </button>
                                     <div className="dock-metric-item">
                                         <div className="dock-label">
                                             <IoMedicalOutline size={14} /> Mũi tiêm tới
@@ -1326,7 +1442,183 @@ export default function AdminDashboard() {
                 {isPostpartum ? (
                     <div className="db-body-columns">
                         <div className="db-left-col">
-                            {/* 1. SINH HOẠT HÔM NAY CỦA BÉ */}
+                            {/* 1. TĂNG TRƯỞNG CÂN NẶNG & CHIỀU CAO THEO THỜI GIAN (ƯU TIÊN CHO MẸ SAU SINH) */}
+                            <div className="health-card" style={{
+                                border: '1px solid rgba(219, 39, 119, 0.25)',
+                                borderRadius: '24px',
+                                padding: '20px',
+                                background: 'white',
+                                boxShadow: '0 14px 30px -12px rgba(219, 39, 119, 0.08)'
+                            }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+                                    <div>
+                                        <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <span style={{
+                                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                                width: '32px', height: '32px', borderRadius: '10px',
+                                                background: '#fdf2f8', color: '#db2777'
+                                            }}>
+                                                <IoScaleOutline size={18} />
+                                            </span>
+                                            Cân nặng & Chiều cao theo thời gian
+                                        </h3>
+                                        <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '3px', fontWeight: 600 }}>
+                                            Ghi nhanh theo từng ngày đo và so sánh với chuẩn tăng trưởng WHO (0–24 tháng)
+                                        </div>
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleOpenGrowthModal('baby')}
+                                            style={{
+                                                minHeight: '44px',
+                                                padding: '8px 16px',
+                                                borderRadius: '14px',
+                                                border: 'none',
+                                                background: 'linear-gradient(135deg, #db2777 0%, #ec4899 100%)',
+                                                color: 'white',
+                                                fontWeight: 800,
+                                                fontSize: '0.84rem',
+                                                cursor: 'pointer',
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '6px',
+                                                boxShadow: '0 6px 16px rgba(219, 39, 119, 0.28)'
+                                            }}
+                                        >
+                                            <IoAddOutline size={18} /> Ghi cân nặng & chiều cao
+                                        </button>
+                                        <Link
+                                            href="/admin/nhat-ky-be?tab=growth"
+                                            style={{
+                                                minHeight: '44px',
+                                                padding: '8px 12px',
+                                                borderRadius: '12px',
+                                                background: '#f5f3ff',
+                                                color: '#6d28d9',
+                                                fontSize: '0.8rem',
+                                                fontWeight: 800,
+                                                textDecoration: 'none',
+                                                display: 'inline-flex',
+                                                alignItems: 'center'
+                                            }}
+                                        >
+                                            Bảng & Chi tiết →
+                                        </Link>
+                                    </div>
+                                </div>
+
+                                {/* Summary Metrics Strip */}
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+                                    <div style={{ background: '#fdf2f8', border: '1px solid #fbcfe8', borderRadius: '16px', padding: '14px' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                                            <span style={{ fontSize: '0.76rem', color: '#be185d', fontWeight: 700 }}>Cân nặng gần nhất</span>
+                                            {latestWeightWho && (
+                                                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: latestWeightWho.classColor, background: 'white', padding: '2px 8px', borderRadius: '99px' }}>
+                                                    {latestWeightWho.shortBadge}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#9d174d', marginTop: '4px' }}>
+                                            {latestTimelinePoint && latestTimelinePoint.weight > 0 ? `${latestTimelinePoint.weight} kg` : '--'}
+                                        </div>
+                                        <div style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>
+                                            {latestTimelinePoint
+                                                ? `${latestTimelinePoint.displayDate}${latestTimelinePoint.weightDeltaKg !== null ? ` • ${formatSignedWeightDelta(latestTimelinePoint.weightDeltaKg)} so với lần trước` : ''}`
+                                                : 'Chưa có dữ liệu'}
+                                        </div>
+                                    </div>
+
+                                    <div style={{ background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '16px', padding: '14px' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                                            <span style={{ fontSize: '0.76rem', color: '#0369a1', fontWeight: 700 }}>Chiều cao gần nhất</span>
+                                            {latestHeightWho && (
+                                                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: latestHeightWho.classColor, background: 'white', padding: '2px 8px', borderRadius: '99px' }}>
+                                                    {latestHeightWho.shortBadge}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0c4a6e', marginTop: '4px' }}>
+                                            {latestTimelinePoint && latestTimelinePoint.height > 0 ? `${latestTimelinePoint.height} cm` : '--'}
+                                        </div>
+                                        <div style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>
+                                            {latestTimelinePoint
+                                                ? `${latestTimelinePoint.displayDate}${latestTimelinePoint.heightDeltaCm !== null ? ` • ${formatSignedCmDelta(latestTimelinePoint.heightDeltaCm)} so với lần trước` : ''}`
+                                                : 'Chưa có dữ liệu'}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Interactive Time-Series Chart */}
+                                <GrowthTrendChart
+                                    timeline={growthTimeline}
+                                    babyGender={profile.babyInfo?.gender}
+                                    compact
+                                    onQuickAdd={() => handleOpenGrowthModal('baby')}
+                                />
+
+                                {/* Recent 3 Measurements with Quick Edit */}
+                                {growthTimeline.length > 0 && (
+                                    <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                        <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#475569' }}>
+                                            Các mốc đo gần đây ({growthTimeline.length} mốc)
+                                        </div>
+                                        {[...growthTimeline].reverse().slice(0, 3).map((pt) => (
+                                            <div
+                                                key={pt.id}
+                                                style={{
+                                                    display: 'flex',
+                                                    justifyContent: 'space-between',
+                                                    alignItems: 'center',
+                                                    flexWrap: 'wrap',
+                                                    gap: '8px',
+                                                    padding: '10px 12px',
+                                                    borderRadius: '14px',
+                                                    background: pt.isBirthBaseline ? '#fffbeb' : '#f8fafc',
+                                                    border: '1px solid #e2e8f0',
+                                                }}
+                                            >
+                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                                    <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#0f172a' }}>
+                                                        {pt.displayDate} ({pt.isBirthBaseline ? 'Lúc sinh' : `${pt.ageMonths} tháng`}) • {pt.weight} kg • {pt.height} cm
+                                                    </div>
+                                                    {(pt.weightDeltaKg !== null || pt.heightDeltaCm !== null || pt.notes) && (
+                                                        <div style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 600 }}>
+                                                            {pt.weightDeltaKg !== null && `Cân: ${formatSignedWeightDelta(pt.weightDeltaKg)}`}
+                                                            {pt.heightDeltaCm !== null && ` • Cao: ${formatSignedCmDelta(pt.heightDeltaCm)}`}
+                                                            {pt.notes && ` • ${pt.notes}`}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                {!pt.isBirthBaseline && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleOpenGrowthModal('baby', pt)}
+                                                        style={{
+                                                            minHeight: '36px',
+                                                            padding: '4px 10px',
+                                                            borderRadius: '10px',
+                                                            border: '1px solid #cbd5e1',
+                                                            background: 'white',
+                                                            color: '#334155',
+                                                            fontSize: '0.75rem',
+                                                            fontWeight: 700,
+                                                            cursor: 'pointer',
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: '4px'
+                                                        }}
+                                                    >
+                                                        <IoCreateOutline size={14} /> Sửa
+                                                    </button>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* 2. SINH HOẠT HÔM NAY CỦA BÉ */}
                             <div className="health-card vitals-grid" style={{
                                 border: '1px solid rgba(244, 114, 182, 0.4)',
                                 boxShadow: '0 20px 40px -15px rgba(236, 72, 153, 0.08)'
@@ -1396,7 +1688,7 @@ export default function AdminDashboard() {
                                 </div>
                             </div>
 
-                            {/* 2. CẨM NANG PHÁT TRIỂN THEO THÁNG TUỔI (BABY MILESTONES) */}
+                            {/* 3. CẨM NANG PHÁT TRIỂN THEO THÁNG TUỔI (BABY MILESTONES) */}
                             <div className="health-card" style={{
                                 border: '1px solid #e2e8f0',
                                 borderRadius: '24px',
@@ -1532,38 +1824,67 @@ export default function AdminDashboard() {
                                 </div>
                             </div>
 
-                            {/* 3. TĂNG TRƯỞNG & TIÊM CHỦNG CARD */}
+                            {/* 4. PHỤC HỒI CÂN NẶNG MẸ SAU SINH & TIÊM CHỦNG */}
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-                                {/* Tăng trưởng WHO */}
+                                {/* Phục hồi cân nặng mẹ sau sinh */}
                                 <div className="health-card" style={{
-                                    border: '1px solid #e2e8f0', borderRadius: '24px', padding: '20px', background: 'white'
+                                    border: '1px solid #bbf7d0', borderRadius: '24px', padding: '20px', background: 'white'
                                 }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                                        <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                            <IoScaleOutline color="#7c3aed" size={18} /> Tăng trưởng chuẩn WHO
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                                        <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#166534', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <IoScaleOutline color="#059669" size={18} /> Cân nặng mẹ sau sinh
                                         </h4>
-                                        <Link href="/admin/nhat-ky-be" style={{ fontSize: '0.75rem', color: '#7c3aed', fontWeight: 700, textDecoration: 'none' }}>
-                                            Xem biểu đồ →
-                                        </Link>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleOpenGrowthModal('mother')}
+                                            style={{
+                                                minHeight: '36px',
+                                                padding: '4px 12px',
+                                                borderRadius: '10px',
+                                                border: 'none',
+                                                background: '#dcfce7',
+                                                color: '#15803d',
+                                                fontSize: '0.76rem',
+                                                fontWeight: 800,
+                                                cursor: 'pointer'
+                                            }}
+                                        >
+                                            + Ghi cân mẹ
+                                        </button>
                                     </div>
-                                    <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '16px', marginBottom: '10px' }}>
-                                        <div style={{ fontSize: '0.78rem', color: '#64748b' }}>Số đo mới nhất:</div>
-                                        <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#1e293b', marginTop: '2px' }}>
-                                            {latestGrowth 
-                                                ? `${latestGrowth.weight} kg • ${latestGrowth.height} cm` 
-                                                : (profile.babyInfo?.birthWeight 
-                                                    ? `${profile.babyInfo.birthWeight}g • ${profile.babyInfo.birthHeight || '--'} cm (lúc sinh)` 
-                                                    : 'Chưa có bản ghi')}
+                                    <div style={{ background: '#f0fdf4', padding: '14px', borderRadius: '16px', marginBottom: '10px' }}>
+                                        <div style={{ fontSize: '0.78rem', color: '#166534' }}>Cân nặng mẹ gần nhất:</div>
+                                        <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#14532d', marginTop: '2px' }}>
+                                            {latestMotherWeightLog ? `${latestMotherWeightLog.weightKg} kg` : 'Chưa ghi nhận'}
                                         </div>
-                                        {latestGrowth?.ageMonths !== undefined && (
-                                            <div style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: 700, marginTop: '4px' }}>
-                                                Ghi nhận lúc: {latestGrowth.ageMonths} tháng tuổi
-                                            </div>
-                                        )}
+                                        <div style={{ fontSize: '0.75rem', color: '#475569', fontWeight: 600, marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                            {latestMotherWeightLog && (
+                                                <span>
+                                                    Ngày cân: {formatDateVi(latestMotherWeightLog.datetime.slice(0, 10))}
+                                                    {prevMotherWeightLog && ` (${latestMotherWeightLog.weightKg - prevMotherWeightLog.weightKg > 0 ? '+' : ''}${(latestMotherWeightLog.weightKg - prevMotherWeightLog.weightKg).toFixed(1)} kg so với lần trước)`}
+                                                </span>
+                                            )}
+                                            {Number(profile.weightBefore) > 0 && (
+                                                <span>
+                                                    Mốc trước bầu: {profile.weightBefore} kg
+                                                    {latestMotherWeightLog ? ` (còn ${(latestMotherWeightLog.weightKg - Number(profile.weightBefore)) > 0 ? '+' : ''}${(latestMotherWeightLog.weightKg - Number(profile.weightBefore)).toFixed(1)} kg)` : ''}
+                                                </span>
+                                            )}
+                                        </div>
                                     </div>
-                                    <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b', lineHeight: 1.45 }}>
-                                        Mẹ hãy ghi nhận cân nặng và chiều cao của bé định kỳ hàng tháng để so sánh biểu đồ phân vị bách phân vị chuẩn WHO.
-                                    </p>
+                                    {sortedMotherWeights.length > 0 ? (
+                                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                            {[...sortedMotherWeights].reverse().slice(0, 4).map((w) => (
+                                                <span key={w.id} style={{ fontSize: '0.73rem', fontWeight: 700, background: '#f8fafc', border: '1px solid #e2e8f0', padding: '4px 8px', borderRadius: '8px', color: '#334155' }}>
+                                                    {formatShortDateVi(w.datetime.slice(0, 10))}: {w.weightKg}kg
+                                                </span>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b', lineHeight: 1.45 }}>
+                                            Ghi lại cân nặng định kỳ giúp mẹ theo dõi quá trình hồi phục vóc dáng an toàn khi nuôi con bú.
+                                        </p>
+                                    )}
                                 </div>
 
                                 {/* Tiêm chủng */}
@@ -1929,6 +2250,24 @@ export default function AdminDashboard() {
             </div>
         )}
 
+        {/* Quick Weight & Height Entry Modal */}
+        <GrowthEntryModal
+            isOpen={showGrowthModal}
+            onClose={() => {
+                setShowGrowthModal(false);
+                setEditingGrowthEntry(null);
+            }}
+            initialSubject={growthModalSubject}
+            editingEntry={editingGrowthEntry}
+            babyInfo={profile.babyInfo}
+            latestBabyEntry={latestRecordedGrowth}
+            latestMotherWeight={latestMotherWeightLog?.weightKg || null}
+            motherHeightCm={Number(profile.height) || null}
+            motherWeightBefore={Number(profile.weightBefore) || null}
+            onSaveBabyGrowth={handleSaveBabyGrowth}
+            onSaveMotherWeight={handleSaveMotherWeight}
+        />
+
         {/* Profile Info Modal */}
         {showProfileModal && (
             <div className="profile-modal-overlay fade-in" onClick={() => setShowProfileModal(false)}>
@@ -1946,7 +2285,9 @@ export default function AdminDashboard() {
                             )}
                         </div>
                         <h2 className="profile-modal-name">{profile.name || 'Mẹ bầu'}</h2>
-                        <div className="profile-modal-subtitle">Hồ sơ thai kỳ</div>
+                        <div className="profile-modal-subtitle">
+                            {isPostpartum ? 'Hồ sơ sau sinh & Nuôi con' : 'Hồ sơ thai kỳ'}
+                        </div>
                     </div>
 
                     <div className="profile-modal-body">

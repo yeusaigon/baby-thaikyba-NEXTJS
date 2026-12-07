@@ -44,3 +44,30 @@ Mã nguồn trang Dinh dưỡng đã được phân tách từ file đơn lẻ d
 ## 4. Trạng thái kiểm thử & Biên dịch (Validation)
 - Đã kiểm tra biên dịch bằng TypeScript (`npx tsc --noEmit`).
 - Toàn bộ component cấu trúc mới đều là **Type-safe** và không có lỗi cú pháp.
+
+---
+
+## 5. Cải tiến Chế độ Nuôi con nhỏ: Theo dõi Cân nặng & Chiều cao theo thời gian (07/12/2026)
+
+### Vấn đề phát hiện khi rà soát `/admin` & `/admin/nhat-ky-be`:
+1. Trang chủ `/admin` ở chế độ `postpartum` chưa cho phép ghi nhanh cân nặng & chiều cao trực tiếp, chưa có biểu đồ diễn biến theo thời gian, và link `Xem biểu đồ →` dẫn tới tab sinh hoạt thay vì tab tăng trưởng.
+2. Trang `/admin/nhat-ky-be` (tab Tăng trưởng WHO) trước đây thiếu trường chọn ngày đo (`measuredDate`, luôn lưu theo giờ hiện tại nên không ghi được các mốc quá khứ), nhãn dropdown tuổi bị lặp chữ `(Sơ sinh)` ở mọi tháng và chỉ hỗ trợ 0–12 tháng, chưa có chức năng chỉnh sửa bản ghi, chưa có biểu đồ đường theo thời gian, và bị lệch kiểm tra giới tính (`'female'/'male'` thay vì `'girl'/'boy'` từ `settings`).
+3. Chưa có nơi ghi nhận cân nặng phục hồi của mẹ sau sinh theo thời gian trên `/admin`.
+
+### Các hạng mục đã thiết kế và triển khai:
+1. **Thư viện chuẩn hóa tăng trưởng (`src/lib/babyGrowth.ts`)**:
+   - Mở rộng bảng chuẩn WHO cân nặng và chiều cao từ **0–24 tháng** (bé trai & bé gái) kèm nội suy theo tuổi.
+   - Chuẩn hóa giới tính (`normalizeBabyGender`), tính tuổi bé theo ngày đo (`computeAgeMonthsAtDate`), dựng dòng thời gian (`buildGrowthTimeline`) tự động ghép mốc lúc sinh từ `babyInfo` (nếu chưa có mốc ngày sinh) và tính chênh lệch cân nặng/chiều cao (`weightDeltaKg`, `heightDeltaCm`) giữa các lần đo liên tiếp.
+2. **Component biểu đồ & modal nhập liệu dùng chung (`src/components/growth/`)**:
+   - **`GrowthTrendChart.tsx`**: Biểu đồ SVG diễn biến theo thời gian có thể chuyển đổi giữa **Cân nặng (kg)** và **Chiều cao (cm)**, hiển thị vùng chuẩn WHO 15th–85th và đường trung vị 50th.
+   - **`GrowthEntryModal.tsx`**: Modal dùng phần tử `<dialog>` chuẩn (`showModal()`, light-dismiss + fallback Safari, chạm tối thiểu 44–46px, `font-size >= 16px` cho mobile), hỗ trợ 2 tab:
+     - **Bé**: Chọn ngày đo, tự động tính mốc tháng tuổi 0–24, cân nặng (kg + quy đổi gram), chiều cao (cm), vòng đầu, ghi chú, đánh giá phân vị WHO trực tiếp; hỗ trợ cả **thêm mới** và **chỉnh sửa**.
+     - **Mẹ sau sinh**: Ghi cân nặng mẹ theo ngày vào `health_vitals` (`type: 'weight'`), so sánh với mốc trước bầu (`weightBefore`) và tính BMI hiện tại.
+3. **Trang chủ `/admin` (`src/app/admin/page.tsx`) chế độ Nuôi con nhỏ**:
+   - Đưa thẻ **"Cân nặng & Chiều cao theo thời gian"** lên vị trí ưu tiên ngay đầu dashboard với nút **"+ Ghi cân nặng & chiều cao"**, số đo mới nhất kèm chênh lệch, biểu đồ `GrowthTrendChart`, 3 mốc gần nhất có nút **Sửa**, và link sang `/admin/nhat-ky-be?tab=growth`.
+   - Biến các ô `Cân nặng bé +`, `Chiều dài bé +`, `Cân nặng mẹ +` trên Hero Dock thành nút bấm mở nhanh modal ghi chỉ số.
+   - Bổ sung thẻ **"Cân nặng mẹ sau sinh"** để theo dõi tiến độ phục hồi cân nặng theo thời gian.
+   - Hỗ trợ đồng bộ tài khoản bạn đời (`resolvedUid`) khi đọc/ghi `baby_growth` và `health_vitals` trên `/admin`.
+4. **Trang Nhật ký bé (`/admin/nhat-ky-be/page.tsx`)**:
+   - Hỗ trợ query `?tab=growth` / `?tab=milestones`, sửa lỗi mapping giới tính và nhãn tuổi 0–24 tháng.
+   - Bổ sung chọn **Ngày đo**, chức năng **Chỉnh sửa (`updateDoc`)**, biểu đồ đường `GrowthTrendChart`, và hiển thị chênh lệch + nhãn phân vị WHO cho cả cân nặng lẫn chiều cao.

@@ -1,16 +1,29 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { auth, db } from '@/lib/firebase';
-import { collection, doc, onSnapshot, addDoc, deleteDoc, query, orderBy, limit } from 'firebase/firestore';
+import { collection, doc, onSnapshot, addDoc, updateDoc, deleteDoc, query, orderBy, limit } from 'firebase/firestore';
 import { 
     IoFlowerOutline, IoTimeOutline, IoTrashOutline, IoAddCircleOutline,
     IoWaterOutline, IoMoonOutline, IoCafeOutline, IoHeartOutline,
     IoScaleOutline, IoTrendingUpOutline, IoMaleOutline, IoFemaleOutline,
     IoSparklesOutline, IoCheckmarkCircleOutline, IoAlertCircleOutline,
     IoChevronBackOutline, IoChevronForwardOutline, IoExtensionPuzzleOutline,
-    IoGameControllerOutline
+    IoGameControllerOutline, IoCalendarOutline, IoCreateOutline
 } from 'react-icons/io5';
 import { BABY_MILESTONES, BabyMilestone, computeBabyAgeDetails } from '@/lib/babyMilestones';
+import {
+    GrowthEntry,
+    analyzePercentile,
+    buildGrowthTimeline,
+    computeAgeMonthsAtDate,
+    formatSignedCmDelta,
+    formatSignedWeightDelta,
+    getEntryDateStr,
+    getTodayLocalDateStr,
+    getWhoReference,
+    normalizeBabyGender,
+} from '@/lib/babyGrowth';
+import GrowthTrendChart from '@/components/growth/GrowthTrendChart';
 
 interface JournalEntry {
     id: string;
@@ -20,139 +33,6 @@ interface JournalEntry {
     amount?: number; // ml for bottle feeding
     notes?: string;
 }
-
-interface GrowthEntry {
-    id: string;
-    gender: 'boy' | 'girl';
-    ageMonths: number;
-    weight: number; // kg
-    height: number; // cm
-    headCircumference?: number; // cm
-    timestamp: string;
-    notes?: string;
-}
-
-interface WHORecord {
-    m3: number;   // 3rd percentile
-    m15: number;  // 15th percentile
-    m50: number;  // 50th percentile (Median)
-    m85: number;  // 85th percentile
-    m97: number;  // 97th percentile
-}
-
-// WHO Weight-for-age standards (0-12 months)
-const WHO_WEIGHT_BOYS: Record<number, WHORecord> = {
-    0: { m3: 2.5, m15: 2.9, m50: 3.3, m85: 3.9, m97: 4.4 },
-    1: { m3: 3.4, m15: 3.9, m50: 4.5, m85: 5.1, m97: 5.8 },
-    2: { m3: 4.3, m15: 4.9, m50: 5.6, m85: 6.3, m97: 7.1 },
-    3: { m3: 5.0, m15: 5.7, m50: 6.4, m85: 7.2, m97: 8.0 },
-    4: { m3: 5.6, m15: 6.3, m50: 7.0, m85: 7.8, m97: 8.7 },
-    5: { m3: 6.0, m15: 6.8, m50: 7.5, m85: 8.4, m97: 9.3 },
-    6: { m3: 6.4, m15: 7.1, m50: 7.9, m85: 8.8, m97: 9.8 },
-    7: { m3: 6.7, m15: 7.4, m50: 8.3, m85: 9.2, m97: 10.3 },
-    8: { m3: 6.9, m15: 7.7, m50: 8.6, m85: 9.6, m97: 10.7 },
-    9: { m3: 7.1, m15: 8.0, m50: 8.9, m85: 9.9, m97: 11.0 },
-    10: { m3: 7.4, m15: 8.2, m50: 9.2, m85: 10.2, m97: 11.4 },
-    11: { m3: 7.6, m15: 8.4, m50: 9.4, m85: 10.5, m97: 11.7 },
-    12: { m3: 7.8, m15: 8.6, m50: 9.6, m85: 10.8, m97: 12.0 }
-};
-
-const WHO_WEIGHT_GIRLS: Record<number, WHORecord> = {
-    0: { m3: 2.4, m15: 2.8, m50: 3.2, m85: 3.7, m97: 4.2 },
-    1: { m3: 3.2, m15: 3.6, m50: 4.2, m85: 4.8, m97: 5.5 },
-    2: { m3: 3.9, m15: 4.4, m50: 5.1, m85: 5.8, m97: 6.6 },
-    3: { m3: 4.5, m15: 5.0, m50: 5.8, m85: 6.6, m97: 7.5 },
-    4: { m3: 5.0, m15: 5.6, m50: 6.4, m85: 7.3, m97: 8.2 },
-    5: { m3: 5.4, m15: 6.1, m50: 6.9, m85: 7.8, m97: 8.8 },
-    6: { m3: 5.7, m15: 6.5, m50: 7.3, m85: 8.2, m97: 9.3 },
-    7: { m3: 6.0, m15: 6.8, m50: 7.6, m85: 8.6, m97: 9.8 },
-    8: { m3: 6.3, m15: 7.0, m50: 7.9, m85: 9.0, m97: 10.2 },
-    9: { m3: 6.5, m15: 7.3, m50: 8.2, m85: 9.3, m97: 10.5 },
-    10: { m3: 6.7, m15: 7.5, m50: 8.5, m85: 9.6, m97: 10.9 },
-    11: { m3: 6.9, m15: 7.7, m50: 8.7, m85: 9.9, m97: 11.2 },
-    12: { m3: 7.0, m15: 7.9, m50: 8.9, m85: 10.1, m97: 11.5 }
-};
-
-// WHO Height-for-age standards (0-12 months)
-const WHO_HEIGHT_BOYS: Record<number, WHORecord> = {
-    0: { m3: 46.1, m15: 48.0, m50: 49.9, m85: 51.8, m97: 53.7 },
-    1: { m3: 50.8, m15: 52.8, m50: 54.7, m85: 56.7, m97: 58.6 },
-    2: { m3: 54.4, m15: 56.4, m50: 58.4, m85: 60.4, m97: 62.4 },
-    3: { m3: 57.3, m15: 59.4, m50: 61.4, m85: 63.5, m97: 65.5 },
-    4: { m3: 59.7, m15: 61.8, m50: 63.9, m85: 66.0, m97: 68.0 },
-    5: { m3: 61.7, m15: 63.8, m50: 65.9, m85: 68.0, m97: 70.1 },
-    6: { m3: 63.3, m15: 65.5, m50: 67.6, m85: 69.8, m97: 71.9 },
-    7: { m3: 64.8, m15: 67.0, m50: 69.2, m85: 71.3, m97: 73.5 },
-    8: { m3: 66.2, m15: 68.4, m50: 70.6, m85: 72.8, m97: 75.0 },
-    9: { m3: 67.5, m15: 69.7, m50: 72.0, m85: 74.2, m97: 76.5 },
-    10: { m3: 68.7, m15: 71.0, m50: 73.3, m85: 75.6, m97: 77.9 },
-    11: { m3: 69.9, m15: 72.2, m50: 74.5, m85: 76.9, m97: 79.2 },
-    12: { m3: 71.0, m15: 73.4, m50: 75.7, m85: 78.1, m97: 80.5 }
-};
-
-const WHO_HEIGHT_GIRLS: Record<number, WHORecord> = {
-    0: { m3: 45.4, m15: 47.3, m50: 49.1, m85: 51.0, m97: 52.9 },
-    1: { m3: 49.8, m15: 51.7, m50: 53.7, m85: 55.6, m97: 57.6 },
-    2: { m3: 53.0, m15: 55.0, m50: 57.1, m85: 59.1, m97: 61.1 },
-    3: { m3: 55.6, m15: 57.7, m50: 59.8, m85: 61.9, m97: 64.0 },
-    4: { m3: 57.8, m15: 59.9, m50: 62.1, m85: 64.3, m97: 66.4 },
-    5: { m3: 59.6, m15: 61.8, m50: 64.0, m85: 66.2, m97: 68.5 },
-    6: { m3: 61.2, m15: 63.5, m50: 65.7, m85: 68.0, m97: 70.3 },
-    7: { m3: 62.7, m15: 65.0, m50: 67.3, m85: 69.6, m97: 71.9 },
-    8: { m3: 64.0, m15: 66.4, m50: 68.7, m85: 71.1, m97: 73.5 },
-    9: { m3: 65.3, m15: 67.7, m50: 70.1, m85: 72.6, m97: 75.0 },
-    10: { m3: 66.5, m15: 69.0, m50: 71.5, m85: 74.0, m97: 76.4 },
-    11: { m3: 67.7, m15: 70.2, m50: 72.8, m85: 75.3, m97: 77.8 },
-    12: { m3: 68.9, m15: 71.4, m50: 74.0, m85: 76.6, m97: 79.2 }
-};
-
-interface PercentileAnalysis {
-    percentileLabel: string;
-    classColor: string;
-    desc: string;
-    positionPct: number; // 0 to 100
-}
-
-const analyzePercentile = (value: number, ref: WHORecord, type: 'weight' | 'height'): PercentileAnalysis => {
-    if (value <= ref.m3) {
-        return {
-            percentileLabel: 'Dưới 3rd (Cảnh báo đỏ ⚠️)',
-            classColor: '#ef4444',
-            desc: type === 'weight' ? 'Bé đang có nguy cơ suy dinh dưỡng nặng. Mẹ cần tham khảo ý kiến bác sĩ nhi khoa.' : 'Chiều cao bé đang thấp hơn nhiều so với chuẩn. Cần kiểm tra chế độ hấp thu dinh dưỡng.',
-            positionPct: Math.max(5, (value / ref.m3) * 15)
-        };
-    }
-    if (value <= ref.m15) {
-        return {
-            percentileLabel: '3rd - 15th (Nguy cơ nhẹ 📉)',
-            classColor: '#f59e0b',
-            desc: type === 'weight' ? 'Bé hơi nhẹ cân. Mẹ chú ý bổ sung cữ bú hoặc cải thiện thực đơn dinh dưỡng.' : 'Chiều cao bé ở giới hạn dưới. Chú ý bổ sung vitamin D3 K2 và tương tác vận động.',
-            positionPct: 15 + ((value - ref.m3) / (ref.m15 - ref.m3)) * 20
-        };
-    }
-    if (value <= ref.m85) {
-        return {
-            percentileLabel: '15th - 85th (Đạt chuẩn WHO ✅)',
-            classColor: '#10b981',
-            desc: 'Chỉ số của bé rất đẹp và nằm trong mức phát triển hoàn toàn khỏe mạnh. Mẹ tiếp tục duy trì nhé!',
-            positionPct: 35 + ((value - ref.m15) / (ref.m85 - ref.m15)) * 30
-        };
-    }
-    if (value <= ref.m97) {
-        return {
-            percentileLabel: '85th - 97th (Cận trên 📈)',
-            classColor: '#3b82f6',
-            desc: type === 'weight' ? 'Bé trộm vía khá bụ bẫm, ở giới hạn trên của chuẩn. Hãy chú ý các bài tập vận động thể chất.' : 'Bé phát triển chiều cao vượt trội so với trung bình.',
-            positionPct: 65 + ((value - ref.m85) / (ref.m97 - ref.m85)) * 20
-        };
-    }
-    return {
-        percentileLabel: 'Trên 97th (Cảnh báo vượt chuẩn ⚠️)',
-        classColor: '#a855f7',
-        desc: type === 'weight' ? 'Bé có cân nặng vượt tiêu chuẩn đáng kể. Theo dõi nguy cơ béo phì nhi khoa.' : 'Chiều cao của bé cực kỳ xuất sắc.',
-        positionPct: Math.min(95, 85 + ((value - ref.m97) / ref.m97) * 15)
-    };
-};
 
 export default function BabyCareJournal() {
     const [user, setUser] = useState<any>(null);
@@ -172,13 +52,24 @@ export default function BabyCareJournal() {
 
     // Tab 2 States (WHO Growth Logs)
     const [growthEntries, setGrowthEntries] = useState<GrowthEntry[]>([]);
+    const [growthDate, setGrowthDate] = useState<string>(() => getTodayLocalDateStr());
     const [growthGender, setGrowthGender] = useState<'boy' | 'girl'>('girl');
-    const [growthAge, setGrowthAge] = useState<number>(3); // 3 months default
-    const [growthWeight, setGrowthWeight] = useState<number>(6.0); // kg
-    const [growthHeight, setGrowthHeight] = useState<number>(60.0); // cm
+    const [growthAge, setGrowthAge] = useState<number>(0);
+    const [growthWeight, setGrowthWeight] = useState<number>(3.5); // kg
+    const [growthHeight, setGrowthHeight] = useState<number>(50.0); // cm
     const [growthHead, setGrowthHead] = useState<number | string>(''); // cm
     const [growthNotes, setGrowthNotes] = useState('');
+    const [editingGrowthId, setEditingGrowthId] = useState<string | null>(null);
     const [submittingGrowth, setSubmittingGrowth] = useState(false);
+
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        const tab = params.get('tab');
+        if (tab === 'journal' || tab === 'growth' || tab === 'milestones') {
+            const frame = requestAnimationFrame(() => setActiveTab(tab));
+            return () => cancelAnimationFrame(frame);
+        }
+    }, []);
 
     useEffect(() => {
         let unsubDb: (() => void) | null = null;
@@ -198,9 +89,10 @@ export default function BabyCareJournal() {
                         if (data.babyInfo?.dob) {
                             const bAge = computeBabyAgeDetails(data.babyInfo.dob);
                             setSelectedMilestoneMonth(Math.min(24, Math.max(0, bAge.months)));
-                            if (bAge.months <= 12) setGrowthAge(bAge.months);
-                            if (data.babyInfo?.gender === 'female') setGrowthGender('girl');
-                            else if (data.babyInfo?.gender === 'male') setGrowthGender('boy');
+                            setGrowthAge(Math.min(24, Math.max(0, bAge.months)));
+                        }
+                        if (data.babyInfo?.gender) {
+                            setGrowthGender(normalizeBabyGender(data.babyInfo.gender));
                         }
                         // Partner sync active: If role is partner and partnerUid is assigned, redirect reads/writes
                         if (data.syncRole === 'partner' && data.partnerUid) {
@@ -282,19 +174,51 @@ export default function BabyCareJournal() {
         }
     };
 
-    // Add Growth Log
+    // Add or Update Growth Log
+    const handleGrowthDateChange = (nextDate: string) => {
+        setGrowthDate(nextDate);
+        if (profile?.babyInfo?.dob && nextDate) {
+            setGrowthAge(computeAgeMonthsAtDate(profile.babyInfo.dob, nextDate));
+        }
+    };
+
+    const handleStartEditGrowth = (item: GrowthEntry) => {
+        setEditingGrowthId(item.id);
+        setGrowthDate(getEntryDateStr(item));
+        setGrowthGender(normalizeBabyGender(item.gender));
+        setGrowthAge(Math.min(24, Math.max(0, item.ageMonths)));
+        setGrowthWeight(item.weight);
+        setGrowthHeight(item.height);
+        setGrowthHead(item.headCircumference ?? '');
+        setGrowthNotes(item.notes || '');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const handleCancelEditGrowth = () => {
+        setEditingGrowthId(null);
+        const today = getTodayLocalDateStr();
+        setGrowthDate(today);
+        if (profile?.babyInfo?.dob) {
+            setGrowthAge(computeAgeMonthsAtDate(profile.babyInfo.dob, today));
+        }
+        setGrowthHead('');
+        setGrowthNotes('');
+    };
+
     const handleGrowthSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         const dbUid = resolvedUid || user?.uid;
         if (!dbUid || submittingGrowth) return;
         setSubmittingGrowth(true);
 
+        const dateStr = growthDate || getTodayLocalDateStr();
         const payload: Partial<GrowthEntry> = {
             gender: growthGender,
             ageMonths: growthAge,
             weight: Number(growthWeight),
             height: Number(growthHeight),
-            timestamp: new Date().toISOString(),
+            measuredDate: dateStr,
+            timestamp: new Date(`${dateStr}T12:00:00`).toISOString(),
             notes: growthNotes.trim()
         };
         if (growthHead && Number(growthHead) > 0) {
@@ -302,7 +226,12 @@ export default function BabyCareJournal() {
         }
 
         try {
-            await addDoc(collection(db, "users", dbUid, "baby_growth"), payload);
+            if (editingGrowthId) {
+                await updateDoc(doc(db, "users", dbUid, "baby_growth", editingGrowthId), payload as Record<string, any>);
+                setEditingGrowthId(null);
+            } else {
+                await addDoc(collection(db, "users", dbUid, "baby_growth"), payload);
+            }
             setGrowthNotes('');
             setGrowthHead('');
         } catch (err: any) {
@@ -367,10 +296,11 @@ export default function BabyCareJournal() {
     };
 
     // Calculate current growth analysis live states
-    const activeWeightRef = growthGender === 'boy' ? WHO_WEIGHT_BOYS[growthAge] : WHO_WEIGHT_GIRLS[growthAge];
-    const activeHeightRef = growthGender === 'boy' ? WHO_HEIGHT_BOYS[growthAge] : WHO_HEIGHT_GIRLS[growthAge];
+    const activeWeightRef = getWhoReference(growthGender, growthAge, 'weight');
+    const activeHeightRef = getWhoReference(growthGender, growthAge, 'height');
     const weightAnalysis = analyzePercentile(growthWeight, activeWeightRef, 'weight');
     const heightAnalysis = analyzePercentile(growthHeight, activeHeightRef, 'height');
+    const growthTimeline = buildGrowthTimeline(growthEntries, profile?.babyInfo);
 
     return (
         <div className="utility-page-container fade-in">
@@ -580,7 +510,7 @@ export default function BabyCareJournal() {
                                                         </div>
                                                         {item.notes && (
                                                             <p style={{ margin: '6px 0 0 0', fontSize: '0.78rem', color: '#475569', fontStyle: 'italic', lineHeight: 1.4 }}>
-                                                                "{item.notes}"
+                                                                &ldquo;{item.notes}&rdquo;
                                                             </p>
                                                         )}
                                                     </div>
@@ -608,12 +538,49 @@ export default function BabyCareJournal() {
                     
                     {/* Left Column: Form & Analysis Gauges */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                        <form onSubmit={handleGrowthSubmit} style={{ background: 'white', borderRadius: '24px', padding: '24px', border: '1px solid #f1f5f9', boxShadow: 'var(--shadow-soft)' }}>
-                            <h3 style={{ margin: '0 0 20px 0', fontSize: '1.1rem', fontWeight: 900, color: '#1e293b' }}>
-                                Thêm chỉ số đo tăng trưởng
-                            </h3>
+                        <form onSubmit={handleGrowthSubmit} style={{ background: 'white', borderRadius: '24px', padding: '24px', border: editingGrowthId ? '2px solid #0d9488' : '1px solid #f1f5f9', boxShadow: 'var(--shadow-soft)' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
+                                <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 900, color: '#1e293b' }}>
+                                    {editingGrowthId ? 'Chỉnh sửa chỉ số tăng trưởng' : 'Thêm chỉ số đo tăng trưởng'}
+                                </h3>
+                                {editingGrowthId && (
+                                    <button
+                                        type="button"
+                                        onClick={handleCancelEditGrowth}
+                                        style={{
+                                            border: '1px solid #cbd5e1',
+                                            background: '#f8fafc',
+                                            color: '#475569',
+                                            padding: '6px 12px',
+                                            borderRadius: '10px',
+                                            fontSize: '0.78rem',
+                                            fontWeight: 700,
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        Hủy sửa
+                                    </button>
+                                )}
+                            </div>
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                {/* Measurement Date */}
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    <label htmlFor="growth-date-input" className="text-label" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                        <IoCalendarOutline size={14} /> Ngày đo cân nặng & chiều cao
+                                    </label>
+                                    <input
+                                        id="growth-date-input"
+                                        type="date"
+                                        value={growthDate}
+                                        max={getTodayLocalDateStr()}
+                                        onChange={(e) => handleGrowthDateChange(e.target.value)}
+                                        className="form-input"
+                                        style={{ minHeight: '46px', fontSize: 'max(1rem, 1em)' }}
+                                        required
+                                    />
+                                </div>
+
                                 {/* Gender Selection */}
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                                     <span className="text-label">Giới tính của bé</span>
@@ -648,78 +615,92 @@ export default function BabyCareJournal() {
                                 {/* Age & Numbers Input Row */}
                                 <div className="growth-form-row">
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        <span className="text-label">Tuổi (Tháng)</span>
+                                        <label htmlFor="growth-age-select" className="text-label">Tuổi (0–24 tháng)</label>
                                         <select 
+                                            id="growth-age-select"
                                             value={growthAge} 
                                             onChange={(e) => setGrowthAge(Number(e.target.value))}
                                             className="form-input"
-                                            style={{ appearance: 'none', background: 'white', border: '1.5px solid #e2e8f0', borderRadius: '14px', padding: '12px' }}
+                                            style={{ appearance: 'none', background: 'white', border: '1.5px solid #e2e8f0', borderRadius: '14px', padding: '12px', minHeight: '46px', fontSize: 'max(1rem, 1em)' }}
                                         >
-                                            {[...Array(13)].map((_, i) => (
-                                                <option key={i} value={i}>{i} tháng (Sơ sinh)</option>
+                                            {[...Array(25)].map((_, i) => (
+                                                <option key={i} value={i}>
+                                                    {i === 0 ? '0 tháng (Sơ sinh)' : `${i} tháng`}
+                                                </option>
                                             ))}
                                         </select>
                                     </div>
 
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        <span className="text-label">Cân nặng (kg)</span>
+                                        <label htmlFor="growth-weight-input" className="text-label">Cân nặng (kg)</label>
                                         <input 
+                                            id="growth-weight-input"
                                             type="number" 
-                                            step="0.05"
-                                            min="1"
-                                            max="30"
+                                            step="0.01"
+                                            min="0.5"
+                                            max="40"
+                                            inputMode="decimal"
                                             value={growthWeight}
                                             onChange={(e) => setGrowthWeight(Number(e.target.value))}
                                             className="form-input"
+                                            style={{ minHeight: '46px', fontSize: 'max(1rem, 1em)' }}
                                         />
                                     </div>
 
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        <span className="text-label">Chiều cao (cm)</span>
+                                        <label htmlFor="growth-height-input" className="text-label">Chiều cao (cm)</label>
                                         <input 
+                                            id="growth-height-input"
                                             type="number" 
                                             step="0.1"
-                                            min="30"
-                                            max="120"
+                                            min="25"
+                                            max="130"
+                                            inputMode="decimal"
                                             value={growthHeight}
                                             onChange={(e) => setGrowthHeight(Number(e.target.value))}
                                             className="form-input"
+                                            style={{ minHeight: '46px', fontSize: 'max(1rem, 1em)' }}
                                         />
                                     </div>
 
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        <span className="text-label">Vòng đầu (cm)</span>
+                                        <label htmlFor="growth-head-input" className="text-label">Vòng đầu (cm)</label>
                                         <input 
+                                            id="growth-head-input"
                                             type="number" 
                                             step="0.1"
-                                            min="20"
-                                            max="65"
+                                            min="15"
+                                            max="70"
+                                            inputMode="decimal"
                                             placeholder="Tùy chọn"
                                             value={growthHead}
                                             onChange={(e) => setGrowthHead(e.target.value)}
                                             className="form-input"
+                                            style={{ minHeight: '46px', fontSize: 'max(1rem, 1em)' }}
                                         />
                                     </div>
                                 </div>
 
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                    <span className="text-label">Ghi chú</span>
+                                    <label htmlFor="growth-notes-input" className="text-label">Ghi chú</label>
                                     <input 
+                                        id="growth-notes-input"
                                         type="text" 
-                                        placeholder="Ví dụ: Đo lúc bé ngủ, lúc đói..."
+                                        placeholder="Ví dụ: Đo lúc bé ngủ, khám định kỳ..."
                                         value={growthNotes}
                                         onChange={(e) => setGrowthNotes(e.target.value)}
                                         className="form-input"
+                                        style={{ minHeight: '46px', fontSize: 'max(1rem, 1em)' }}
                                     />
                                 </div>
 
                                 <button 
                                     type="submit" 
                                     className="btn-primary" 
-                                    style={{ background: 'linear-gradient(135deg, #0d9488 0%, #14b8a6 100%)', boxShadow: '0 10px 25px -5px rgba(13, 148, 136, 0.4)', marginTop: '8px' }}
+                                    style={{ background: 'linear-gradient(135deg, #0d9488 0%, #14b8a6 100%)', boxShadow: '0 10px 25px -5px rgba(13, 148, 136, 0.4)', marginTop: '8px', minHeight: '48px' }}
                                     disabled={submittingGrowth}
                                 >
-                                    <IoScaleOutline size={20} /> Lưu chỉ số tăng trưởng
+                                    <IoScaleOutline size={20} /> {editingGrowthId ? 'Cập nhật chỉ số tăng trưởng' : 'Lưu chỉ số tăng trưởng'}
                                 </button>
                             </div>
                         </form>
@@ -784,50 +765,69 @@ export default function BabyCareJournal() {
                         </div>
                     </div>
 
-                    {/* Right Column: Historical Logs */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    {/* Right Column: Time-Series Chart & Historical Logs */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                        <div style={{ background: 'white', borderRadius: '24px', padding: '20px', border: '1px solid #f1f5f9', boxShadow: 'var(--shadow-soft)' }}>
+                            <h3 style={{ margin: '0 0 12px 0', fontSize: '1.05rem', fontWeight: 900, color: '#1e293b' }}>
+                                Biểu đồ cân nặng & chiều cao theo thời gian
+                            </h3>
+                            <GrowthTrendChart
+                                timeline={growthTimeline}
+                                babyGender={profile?.babyInfo?.gender || growthGender}
+                            />
+                        </div>
+
                         <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 900, color: '#1e293b' }}>
-                            Nhật ký tăng trưởng sơ sinh
+                            Nhật ký tăng trưởng theo thời gian ({growthTimeline.length} mốc)
                         </h3>
 
-                        {growthEntries.length === 0 ? (
+                        {growthTimeline.length === 0 ? (
                             <div style={{ background: '#fafafa', border: '1px dashed #e2e8f0', padding: '40px 20px', borderRadius: '24px', textAlign: 'center', color: '#94a3b8' }}>
                                 Chưa có số đo tăng trưởng nào được ghi nhận. Hãy lưu cân nặng và chiều cao của bé.
                             </div>
                         ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                {growthEntries.map((item, idx) => {
-                                    const date = new Date(item.timestamp);
-                                    const dateStr = date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
-                                    const wRef = item.gender === 'boy' ? WHO_WEIGHT_BOYS[item.ageMonths] : WHO_WEIGHT_GIRLS[item.ageMonths];
-                                    const hRef = item.gender === 'boy' ? WHO_HEIGHT_BOYS[item.ageMonths] : WHO_HEIGHT_GIRLS[item.ageMonths];
-                                    const wAnalysis = wRef ? analyzePercentile(item.weight, wRef, 'weight') : null;
+                                {[...growthTimeline].reverse().map((item, idx) => {
+                                    const wRef = getWhoReference(item.gender, item.ageMonths, 'weight');
+                                    const hRef = getWhoReference(item.gender, item.ageMonths, 'height');
+                                    const wAnalysis = item.weight > 0 ? analyzePercentile(item.weight, wRef, 'weight') : null;
+                                    const hAnalysis = item.height > 0 ? analyzePercentile(item.height, hRef, 'height') : null;
 
                                     return (
                                         <div 
                                             key={item.id || idx}
                                             style={{
-                                                padding: '16px', background: 'white', borderRadius: '20px',
-                                                border: '1px solid #f1f5f9', boxShadow: '0 4px 12px rgba(0,0,0,0.01)',
-                                                display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                                                padding: '16px', background: item.isBirthBaseline ? '#fffbeb' : 'white', borderRadius: '20px',
+                                                border: item.isBirthBaseline ? '1px solid #fde68a' : '1px solid #f1f5f9', boxShadow: '0 4px 12px rgba(0,0,0,0.01)',
+                                                display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap'
                                             }}
                                         >
-                                            <div style={{ display: 'flex', gap: '14px', alignItems: 'center' }}>
+                                            <div style={{ display: 'flex', gap: '14px', alignItems: 'center', flex: 1, minWidth: '220px' }}>
                                                 <div style={{
                                                     width: '42px', height: '42px', borderRadius: '12px',
                                                     background: item.gender === 'boy' ? '#e0f2fe' : '#fce7f3',
                                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                    color: item.gender === 'boy' ? '#0284c7' : '#db2777'
+                                                    color: item.gender === 'boy' ? '#0284c7' : '#db2777', flexShrink: 0
                                                 }}>
                                                     {item.gender === 'boy' ? <IoMaleOutline size={20} /> : <IoFemaleOutline size={20} />}
                                                 </div>
-                                                <div>
+                                                <div style={{ minWidth: 0 }}>
                                                     <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#1e293b' }}>
-                                                        {item.ageMonths} tháng tuổi • Cân: {item.weight}kg • Cao: {item.height}cm
+                                                        {item.isBirthBaseline ? 'Lúc chào đời' : `${item.ageMonths} tháng tuổi`} • Cân: {item.weight}kg • Cao: {item.height}cm
                                                         {item.headCircumference ? ` • Vòng đầu: ${item.headCircumference}cm` : ''}
                                                     </div>
-                                                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginTop: '4px' }}>
-                                                        <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 600 }}>📅 {dateStr}</span>
+                                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap' }}>
+                                                        <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 700 }}>📅 {item.displayDate}</span>
+                                                        {item.weightDeltaKg !== null && (
+                                                            <span style={{ fontSize: '0.7rem', fontWeight: 800, color: item.weightDeltaKg >= 0 ? '#16a34a' : '#dc2626', background: item.weightDeltaKg >= 0 ? '#f0fdf4' : '#fef2f2', padding: '2px 7px', borderRadius: '8px' }}>
+                                                                Cân {formatSignedWeightDelta(item.weightDeltaKg)}
+                                                            </span>
+                                                        )}
+                                                        {item.heightDeltaCm !== null && (
+                                                            <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0284c7', background: '#f0f9ff', padding: '2px 7px', borderRadius: '8px' }}>
+                                                                Cao {formatSignedCmDelta(item.heightDeltaCm)}
+                                                            </span>
+                                                        )}
                                                         {wAnalysis && (
                                                             <span style={{ 
                                                                 fontSize: '0.68rem', 
@@ -837,26 +837,52 @@ export default function BabyCareJournal() {
                                                                 padding: '2px 8px', 
                                                                 borderRadius: '8px' 
                                                             }}>
-                                                                Cân nặng: {wAnalysis.percentileLabel.split(' ')[0]}
+                                                                Cân: {wAnalysis.shortBadge}
+                                                            </span>
+                                                        )}
+                                                        {hAnalysis && (
+                                                            <span style={{ 
+                                                                fontSize: '0.68rem', 
+                                                                fontWeight: 700, 
+                                                                color: hAnalysis.classColor, 
+                                                                background: `${hAnalysis.classColor}14`, 
+                                                                padding: '2px 8px', 
+                                                                borderRadius: '8px' 
+                                                            }}>
+                                                                Cao: {hAnalysis.shortBadge}
                                                             </span>
                                                         )}
                                                     </div>
                                                     {item.notes && (
                                                         <p style={{ margin: '6px 0 0 0', fontSize: '0.78rem', color: '#64748b', fontStyle: 'italic' }}>
-                                                            "{item.notes}"
+                                                            &ldquo;{item.notes}&rdquo;
                                                         </p>
                                                     )}
                                                 </div>
                                             </div>
 
-                                            <button 
-                                                onClick={() => handleDeleteGrowth(item.id)}
-                                                style={{ border: 'none', background: 'transparent', color: '#94a3b8', padding: '6px', cursor: 'pointer', transition: 'color 0.2s' }}
-                                                onMouseOver={(e) => e.currentTarget.style.color = '#ef4444'}
-                                                onMouseOut={(e) => e.currentTarget.style.color = '#94a3b8'}
-                                            >
-                                                <IoTrashOutline size={18} />
-                                            </button>
+                                            {!item.isBirthBaseline && (
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleStartEditGrowth(item)}
+                                                        aria-label="Chỉnh sửa số đo"
+                                                        style={{ border: '1px solid #e2e8f0', background: '#f8fafc', color: '#334155', padding: '6px 10px', borderRadius: '10px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.75rem', fontWeight: 700 }}
+                                                    >
+                                                        <IoCreateOutline size={15} /> Sửa
+                                                    </button>
+                                                    <button 
+                                                        type="button"
+                                                        onClick={() => handleDeleteGrowth(item.id)}
+                                                        aria-label="Xóa số đo"
+                                                        style={{ border: 'none', background: 'transparent', color: '#94a3b8', padding: '6px', cursor: 'pointer', transition: 'color 0.2s' }}
+                                                        onMouseOver={(e) => e.currentTarget.style.color = '#ef4444'}
+                                                        onMouseOut={(e) => e.currentTarget.style.color = '#94a3b8'}
+                                                    >
+                                                        <IoTrashOutline size={18} />
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
                                     );
                                 })}
